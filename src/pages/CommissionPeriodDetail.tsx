@@ -8,13 +8,12 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useAnnulCommissionPeriod, useCloseCommissionPeriod, useCommissionItems, useCommissionPeriod, useCommissionSettings, usePayCommissionPeriod, downloadCommissionPdf, downloadCommissionXlsx } from '@/hooks/useCommissions';
+import { useAnnulCommissionPeriod, useCloseCommissionPeriod, useCommissionItems, useCommissionPeriod, useCommissionSettings, usePayCommissionPeriod, downloadCommissionPdf, downloadCommissionXlsx, useCommissionTypes } from '@/hooks/useCommissions';
 import { CommissionAdjustmentsCard } from '@/components/commissions/CommissionAdjustmentsCard';
 import { useSimpleAuthContext } from '@/components/SimpleAuthProvider';
 import { formatDateOnly } from '@/lib/dateOnly';
 import { formatCommissionCurrency } from '@/lib/commissionCurrency';
 import { commissionPersonName } from '@/types/commissions';
-import { saleTypeLabel } from '@/lib/saleTypes';
 
 const managementRoles = new Set(['super_admin', 'admin', 'financiero']);
 export default function CommissionPeriodDetail() {
@@ -22,6 +21,7 @@ export default function CommissionPeriodDetail() {
   const { userRole } = useSimpleAuthContext();
   const period = useCommissionPeriod(id);
   const items = useCommissionItems(id);
+  const { labelOf } = useCommissionTypes();
   const settings = useCommissionSettings();
   const close = useCloseCommissionPeriod();
   const pay = usePayCommissionPeriod();
@@ -45,10 +45,10 @@ export default function CommissionPeriodDetail() {
         {canManage && p.status === 'cerrada' && <AlertDialog><AlertDialogTrigger asChild><Button disabled={pay.isPending || annul.isPending}><CircleDollarSign className="mr-2 h-4 w-4" />Marcar pagada</Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>¿Marcar esta liquidación como pagada?</AlertDialogTitle><AlertDialogDescription>Esta transición es definitiva y conservará el detalle para auditoría.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancelar</AlertDialogCancel><AlertDialogAction disabled={pay.isPending} onClick={() => pay.mutate({ periodId: id })}>Confirmar pago</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
         {canManage && (p.status === 'borrador' || p.status === 'cerrada') && <AlertDialog><AlertDialogTrigger asChild><Button variant="destructive" disabled={annul.isPending || close.isPending || pay.isPending}><Ban className="mr-2 h-4 w-4" />Anular</Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Anular liquidación</AlertDialogTitle><AlertDialogDescription>La liquidación se conserva para auditoría y las ventas cerradas vuelven a quedar disponibles.</AlertDialogDescription></AlertDialogHeader><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Motivo obligatorio" /><AlertDialogFooter><AlertDialogCancel>Cancelar</AlertDialogCancel><AlertDialogAction disabled={!reason.trim() || annul.isPending} onClick={() => annul.mutate({ periodId: id, reason: reason.trim() })}>Confirmar anulación</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
       </div></div>
-    <div className="grid gap-4 sm:grid-cols-3"><Summary label="Concepto" value={p.concept} /><Summary label="Ventas" value={String(items.data?.length || 0)} /><Summary label="Total" value={formatCommissionCurrency(Number(p.total_amount || 0), p.currency_code)} /></div>
-    <CommissionAdjustmentsCard periodId={id} currencyCode={p.currency_code} editable={canManage && p.status === 'borrador'} />
+    <div className="grid gap-4 sm:grid-cols-3"><Summary label="Concepto" value={p.concept} /><Summary label="Ventas" value={String(items.data?.length || 0)} /><Summary label="Total" value={formatCommissionCurrency(p.status === 'borrador' ? (items.data || []).reduce((s, i) => s + Number(i.commission_amount || 0), 0) : Number(p.total_amount || 0), p.currency_code)} /></div>
+    <CommissionAdjustmentsCard periodId={id} salespersonId={p.salesperson_id} currencyCode={p.currency_code} editable={canManage && p.status === 'borrador'} />
     <Card><CardHeader><CardTitle>Detalle congelado</CardTitle></CardHeader><CardContent><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Ítem</TableHead><TableHead>Tipo</TableHead><TableHead>Fecha</TableHead><TableHead>Cliente</TableHead><TableHead>Plan</TableHead><TableHead>Tipo de venta</TableHead><TableHead>%</TableHead><TableHead className="text-right">Base</TableHead><TableHead className="text-right">Comisión</TableHead></TableRow></TableHeader><TableBody>
-      {(items.data || []).map((item) => <TableRow key={item.id}><TableCell>{item.item_number}</TableCell><TableCell>{item.group_type}</TableCell><TableCell>{formatDateOnly(item.sale_date)}</TableCell><TableCell>{item.client_name}<div className="text-xs text-muted-foreground">{item.client_display_id || item.sale_id.slice(0, 8)}{item.client_sequence != null ? ` · Sec. ${item.client_sequence}` : ''}</div></TableCell><TableCell>{item.plan_name}</TableCell><TableCell>{saleTypeLabel(item.sale_type) || '—'}</TableCell><TableCell>{item.percent == null ? 'Fija' : `${item.percent}%`}</TableCell><TableCell className="text-right">{formatCommissionCurrency(Number(item.base_amount), p.currency_code)}</TableCell><TableCell className="text-right font-medium">{formatCommissionCurrency(Number(item.commission_amount), p.currency_code)}</TableCell></TableRow>)}
+      {(items.data || []).map((item) => <TableRow key={item.id}><TableCell>{item.item_number}</TableCell><TableCell>{item.group_type}</TableCell><TableCell>{formatDateOnly(item.sale_date)}</TableCell><TableCell>{item.client_name}<div className="text-xs text-muted-foreground">{item.client_display_id || item.sale_id.slice(0, 8)}{item.client_sequence != null ? ` · Sec. ${item.client_sequence}` : ''}</div></TableCell><TableCell>{item.plan_name}</TableCell><TableCell>{labelOf(item.sale_type) || '—'}</TableCell><TableCell>{item.percent == null ? 'Fija' : `${item.percent}%`}</TableCell><TableCell className="text-right">{formatCommissionCurrency(Number(item.base_amount), p.currency_code)}</TableCell><TableCell className="text-right font-medium">{formatCommissionCurrency(Number(item.commission_amount), p.currency_code)}</TableCell></TableRow>)}
     </TableBody></Table></div></CardContent></Card>
   </div>;
 }

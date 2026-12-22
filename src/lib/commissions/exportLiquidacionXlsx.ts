@@ -262,7 +262,7 @@ interface SheetRow {
   values: Record<Col, Value>;
 }
 
-function buildRows(rows: CommissionExportRow[], adicionalByItem: Map<string, number>): SheetRow[] {
+function buildRows(rows: CommissionExportRow[], adicionalByItem: Map<string, number>, typeCodes: Record<string, string>): SheetRow[] {
   return rows.map((r) => {
     const net = r.base_type === 'net_of_fee_and_tax';
     const gross = orNull(r.gross_amount);
@@ -278,7 +278,7 @@ function buildRows(rows: CommissionExportRow[], adicionalByItem: Map<string, num
         fec: parseDateOnly(r.sale_date),
         nombre: r.client_name,
         plan: r.report_code || r.plan_name,
-        m: saleTypeReportCode(r.sale_type) || null,
+        m: saleTypeReportCode(r.sale_type) || typeCodes[r.sale_type ?? ''] || null,
         cto: contractCell(r.contract_number),
         vidas: orNull(r.lives),
         // Sólo valores del snapshot: sales.total_amount de hoy puede haber cambiado desde que se liquidó.
@@ -686,9 +686,11 @@ export interface LiquidacionExportInput {
   periods: CommissionPeriod[];
   rows: CommissionExportRow[];
   adjustments: CommissionAdjustment[];
+  /** Código M de los tipos propios (`commission_types.code` → código). */
+  typeCodes?: Record<string, string>;
 }
 
-export async function buildLiquidacionWorkbook({ periods, rows, adjustments }: LiquidacionExportInput): Promise<ArrayBuffer> {
+export async function buildLiquidacionWorkbook({ periods, rows, adjustments, typeCodes = {} }: LiquidacionExportInput): Promise<ArrayBuffer> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
   wb.creator = 'SAMAP Prepaga Digital';
@@ -701,7 +703,7 @@ export async function buildLiquidacionWorkbook({ periods, rows, adjustments }: L
       adjustments.filter((a) => a.period_id === period.id),
       new Set(periodRows.map((r) => r.item_id)),
     );
-    const summary = buildPeriodSheet(wb, names[index], period, buildRows(periodRows, adj.adicionalByItem), adj);
+    const summary = buildPeriodSheet(wb, names[index], period, buildRows(periodRows, adj.adicionalByItem, typeCodes), adj);
     return { vendedor: period.salesperson_name, sheet: names[index], summary };
   });
 
