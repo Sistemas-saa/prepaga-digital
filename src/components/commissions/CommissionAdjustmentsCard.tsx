@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Trash2, Baby } from 'lucide-react';
+import { AlertTriangle, Plus, Trash2, Baby, Calculator } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -9,8 +9,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   useAddCommissionAdjustment,
+  useApplyCommissionExtras,
   useCommissionAdjustments,
   useCommissionPayable,
+  useCommissionPeriodExtras,
   useCommissionSalespersonParams,
   useDeleteCommissionAdjustment,
   useSuggestMaternityAdjustments,
@@ -48,6 +50,8 @@ export function CommissionAdjustmentsCard({ periodId, salespersonId, currencyCod
   const remove = useDeleteCommissionAdjustment();
   const suggest = useSuggestMaternityAdjustments();
   const params = useCommissionSalespersonParams();
+  const extras = useCommissionPeriodExtras(periodId, editable);
+  const applyExtras = useApplyCommissionExtras();
 
   const [concept, setConcept] = useState<CommissionAdjustmentConcept>('viatico');
   const [mode, setMode] = useState<'amount' | 'percent'>('amount');
@@ -88,7 +92,16 @@ export function CommissionAdjustmentsCard({ periodId, salespersonId, currencyCod
   const list = adjustments.data || [];
   const totals = payable.data;
   const allowance = Number(params.data?.allowances[salespersonId] ?? 0);
-  const offerAllowance = allowance > 0 && adjustments.isSuccess && !list.some((adj) => adj.concept === 'viatico');
+  const due = extras.data;
+  const offerAllowance = allowance > 0 && !(Number(due?.allowance_per_million) > 0) && adjustments.isSuccess && !list.some((adj) => adj.concept === 'viatico');
+
+  // Lo calculado queda viejo si después se cambian los parámetros. Con uno a mano no se compara: manda ese.
+  const isStale = (key: 'viatico' | 'bonificacion', expected: number) => {
+    const own = list.filter((adj) => adj.concept === key && !adj.item_id);
+    return !own.some((adj) => !adj.is_auto) && own.reduce((sum, adj) => sum + Number(adj.amount), 0) !== expected;
+  };
+  const stale = Boolean(due && adjustments.isSuccess
+    && (isStale('viatico', Number(due.allowance_amount)) || isStale('bonificacion', Number(due.bonus_amount))));
 
   return <Card>
     <CardHeader>
@@ -127,7 +140,17 @@ export function CommissionAdjustmentsCard({ periodId, salespersonId, currencyCod
         </div>
       </div>}
 
+      {editable && due && <div className={`rounded-md border bg-muted/50 px-4 py-3 text-sm ${stale ? 'border-amber-500/60' : 'border-transparent'}`}>
+        <p>Suman para viático y bonificación: <strong>{money(due.base_amount)}</strong>{Number(due.excluded_amount) > 0 && <span className="text-muted-foreground"> · no suman (cambio de plan y tipos sin marcar): {money(due.excluded_amount)}</span>}</p>
+        <p>Corresponde viático de <strong>{money(due.allowance_amount)}</strong> y bonificación de <strong>{money(due.bonus_amount)}</strong>{Number(due.bonus_percent) > 0 && ` (${due.bonus_percent}%)`}.</p>
+        {stale && <p className="my-1 flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />Lo cargado abajo no coincide: usá «Calcular viático y bonificación».</p>}
+        <p className="text-muted-foreground">Si cargás uno a mano, reemplaza al calculado. Para no pagarlo, cargalo a mano en 0.</p>
+      </div>}
+
       {editable && <div className="flex flex-wrap gap-2">
+        {due && <Button variant={stale ? 'default' : 'outline'} size="sm" disabled={applyExtras.isPending} onClick={() => applyExtras.mutate(periodId)}>
+          <Calculator className="mr-2 h-4 w-4" />Calcular viático y bonificación
+        </Button>}
         {offerAllowance && <Button variant="outline" size="sm" disabled={add.isPending} onClick={() => add.mutate({ periodId, concept: 'viatico', calcMode: 'amount', amount: allowance, notes: 'Viático habitual' })}>
           <Plus className="mr-2 h-4 w-4" />Agregar viático habitual ({money(allowance)})
         </Button>}
@@ -140,7 +163,7 @@ export function CommissionAdjustmentsCard({ periodId, salespersonId, currencyCod
         <TableHeader><TableRow><TableHead>Concepto</TableHead><TableHead>Cálculo</TableHead><TableHead>Nota</TableHead><TableHead className="text-right">Importe</TableHead>{editable && <TableHead />}</TableRow></TableHeader>
         <TableBody>
           {list.map((adj) => <TableRow key={adj.id}>
-            <TableCell>{CONCEPT_LABEL[adj.concept] ?? adj.concept}{adj.item_id && <span className="ml-2 text-xs text-muted-foreground">(por venta)</span>}</TableCell>
+            <TableCell>{CONCEPT_LABEL[adj.concept] ?? adj.concept}{adj.item_id && <span className="ml-2 text-xs text-muted-foreground">(por venta)</span>}{adj.is_auto && <span className="ml-2 text-xs text-muted-foreground">(calculado)</span>}</TableCell>
             <TableCell>{adj.calc_mode === 'percent' ? `${adj.percent}% de ${money(Number(adj.base_amount))}` : 'Monto fijo'}</TableCell>
             <TableCell className="text-muted-foreground">{adj.notes || '—'}</TableCell>
             <TableCell className="text-right font-medium">{adj.sign === -1 ? '−' : ''}{money(Number(adj.amount))}</TableCell>

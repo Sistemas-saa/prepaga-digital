@@ -9,11 +9,13 @@ import type {
   CommissionAdminFee,
   CommissionAdjustmentInput,
   CommissionBase,
+  CommissionBonusTier,
   CommissionExportRow,
   CommissionItem,
   CommissionPayable,
   CommissionPaymentCandidate,
   CommissionPeriod,
+  CommissionPeriodExtras,
   CommissionPlanSetting,
   CommissionPreviewItem,
   CommissionPreviewParams,
@@ -216,12 +218,18 @@ export const useGenerateCommissionPeriod = () => {
   const { profile } = useSimpleAuthContext();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (params: CommissionPreviewParams) => commissionRpc<string>('commission_generate_period', {
-      p_company_id: params.companyId,
-      p_salesperson_id: params.salespersonId,
-      p_from: params.periodStart,
-      p_to: params.periodEnd,
-    }),
+    mutationFn: async (params: CommissionPreviewParams) => {
+      const periodId = await commissionRpc<string>('commission_generate_period', {
+        p_company_id: params.companyId,
+        p_salesperson_id: params.salespersonId,
+        p_from: params.periodStart,
+        p_to: params.periodEnd,
+      });
+      // El borrador ya existe: si esto falla se avisa, pero no es un error de generación.
+      const { error } = await supabase.rpc('commission_apply_extras', { p_period_id: periodId });
+      if (error && !isMissingInDb(error)) toast.warning(`El borrador se creó, pero sin viático ni bonificación: ${error.message}`);
+      return periodId;
+    },
     onSuccess: (_, params) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.periods(profile?.company_id) });
       queryClient.removeQueries({ queryKey: ['commissions', params.companyId, 'preview'] });
@@ -410,6 +418,7 @@ const useInvalidateAdjustments = () => {
   return (periodId: string) => {
     queryClient.invalidateQueries({ queryKey: queryKeys.adjustments(profile?.company_id, periodId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.payable(profile?.company_id, periodId) });
+    queryClient.invalidateQueries({ queryKey: ['commissions', profile?.company_id, 'extras', periodId] });
   };
 };
 
@@ -451,6 +460,38 @@ export const useSuggestMaternityAdjustments = () => {
       toast.success(count > 0 ? `Se agregaron ${count} adicional(es) por maternidad` : 'No hay ventas con maternidad sin ajuste');
     },
     onError: (error) => toast.error(`No se pudo sugerir: ${messageOf(error)}`),
+  });
+};
+
+/** Viático y bonificación que corresponden al período. `null` = la base no los calcula. */
+export const useCommissionPeriodExtras = (periodId: string, enabled: boolean) => {
+  const { profile } = useSimpleAuthContext();
+  return useQuery({
+    queryKey: ['commissions', profile?.company_id, 'extras', periodId],
+    enabled: Boolean(enabled && profile?.company_id && periodId),
+    retry: false,
+    queryFn: async (): Promise<CommissionPeriodExtras | null> => {
+      const { data, error } = await supabase.rpc('commission_period_extras', { p_period_id: periodId });
+      if (isMissingInDb(error)) return null;
+      if (error) throw error;
+      return data?.[0] ?? null;
+    },
+  });
+};
+
+export const useApplyCommissionExtras = () => {
+  const invalidate = useInvalidateAdjustments();
+  return useMutation({
+    mutationFn: async (periodId: string) => {
+      const [result] = await commissionRpc<Array<{ applied: string[]; skipped: string[] }>>('commission_apply_extras', { p_period_id: periodId });
+      return result;
+    },
+    onSuccess: ({ applied, skipped }, periodId) => {
+      invalidate(periodId);
+      if (skipped.length) toast.warning('Ya hay un viático o una bonificación cargados a mano: no se agregó otro. Eliminalo y recalculá si querés usar el calculado.');
+      else toast.success(applied.length ? 'Viático y bonificación calculados' : 'No corresponde viático ni bonificación');
+    },
+    onError: (error) => toast.error(`No se pudo calcular: ${messageOf(error)}`),
   });
 };
 
@@ -559,7 +600,7 @@ const useParamMutation = <T,>(mutationFn: (input: T, companyId: string) => Promi
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['commissions', profile?.company_id] }); toast.success(success); },
     onError: (error) => {
       const { code, message } = error as { code?: string; message?: string };
-      toast.error(code === '23505' ? 'Ya existe uno igual (mismo nombre, o misma fecha de vigencia).' : `No se pudo guardar: ${message || 'Error inesperado'}`);
+      toast.error(code === '23505' ? 'Ya existe uno igual (mismo nombre, misma fecha de vigencia o mismo tramo).' : `No se pudo guardar: ${message || 'Error inesperado'}`);
     },
   });
 };
@@ -576,7 +617,7 @@ export const useCreateCommissionType = () => useParamMutation(async (input: Comm
   });
 }, 'Tipo de comisión creado');
 
-export const useUpdateCommissionType = () => useParamMutation(async ({ id, ...changes }: { id: string; name?: string; report_code?: string | null; is_active?: boolean }) => {
+export const useUpdateCommissionType = () => useParamMutation(async ({ id, ...changes }: { id: string; name?: string; report_code?: string | null; is_active?: boolean; counts_for_extras?: boolean }) => {
   const { error } = await commissionFrom('commission_types').update(changes).eq('id', id);
   if (error) throw error;
 }, 'Tipo actualizado');
@@ -638,6 +679,50 @@ export const useSaveCommissionAllowance = () => useParamMutation(async ({ salesp
   if (error) throw error;
   if (!data?.length) throw new Error('primero habilitá al vendedor.');
 }, 'Viático habitual guardado');
+
+/**
+ * Viático por millón y tramos de bonificación por vendedor (migración 20261222000002).
+ * Va aparte de `useCommissionSalespersonParams` para que esas pantallas sigan
+ * funcionando si la base todavía no la tiene. `null` = no la tiene.
+ */
+export const useCommissionExtrasParams = () => {
+  const { profile } = useSimpleAuthContext();
+  const companyId = profile?.company_id;
+  return useQuery({
+    queryKey: ['commissions', companyId, 'extras-params'],
+    enabled: Boolean(companyId),
+    queryFn: async () => {
+      const [people, tiers] = await Promise.all([
+        commissionFrom('commission_salespeople').select('salesperson_id,allowance_per_million').eq('company_id', companyId!),
+        commissionFrom('commission_bonus_tiers').select('id,salesperson_id,min_base,percent').eq('company_id', companyId!).order('min_base'),
+      ]);
+      const error = people.error || tiers.error;
+      if (isMissingInDb(error)) return null;
+      if (error) throw error;
+      return {
+        perMillion: Object.fromEntries((people.data || []).map((row) => [row.salesperson_id, row.allowance_per_million])) as Record<string, number | null>,
+        tiers: (tiers.data || []) as CommissionBonusTier[],
+      };
+    },
+  });
+};
+
+export const useSaveAllowancePerMillion = () => useParamMutation(async ({ salesperson_id, amount }: { salesperson_id: string; amount: number | null }, companyId) => {
+  const { data, error } = await commissionFrom('commission_salespeople').update({ allowance_per_million: amount })
+    .eq('company_id', companyId).eq('salesperson_id', salesperson_id).select('id');
+  if (error) throw error;
+  if (!data?.length) throw new Error('primero habilitá al vendedor.');
+}, 'Viático guardado');
+
+export const useAddBonusTier = () => useParamMutation(async (input: { salesperson_id: string; min_base: number; percent: number }, companyId) => {
+  const { error } = await commissionFrom('commission_bonus_tiers').insert({ ...input, company_id: companyId });
+  if (error) throw error;
+}, 'Tramo guardado');
+
+export const useDeleteBonusTier = () => useParamMutation(async (id: string) => {
+  const { error } = await commissionFrom('commission_bonus_tiers').delete().eq('id', id);
+  if (error) throw error;
+}, 'Tramo eliminado');
 
 export const useAddCommissionRate = () => useParamMutation(async (input: { salesperson_id: string; percent: number; base: CommissionBase; valid_from: string }, companyId) => {
   const { error } = await commissionFrom('commission_salesperson_rates').insert({ ...input, company_id: companyId });

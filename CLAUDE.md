@@ -1328,6 +1328,25 @@ Corte decidido por el cliente: **2026-12-01** (se carga en Configuración al ele
   `generate-commission-pdf` tiene su propio mapa de etiquetas: falta redesplegarla para que el PDF
   muestre el nombre de un tipo propio (hoy mostraría el código).
 
+### Viático y bonificación calculados (2026-12-22)
+
+> **Sólo en el repo**: migración `20261222000002_commission_extras.sql`, **sin aplicar en BR prod ni en US
+> test**. Para US test: `sql/aplicar-comisiones-parametrizacion.sql` (ya la incluye). Para BR prod:
+> `sql/produccion-comisiones-extras-SIMULACRO.sql` (termina en "SIMULACRO OK") y después
+> `sql/produccion-comisiones-extras.sql`, de `scripts/produccion/build-comisiones-extras.mjs`. Ensayo local: `node scripts/comisiones/ensayo-extras.mjs`.
+
+Reglas confirmadas por el cliente el 2026-12-22 y exactas contra las planillas de junio y noviembre:
+
+- **Base** = comisiones de `venta_nueva` + `reingreso` + `alta_adherente` + los tipos propios con
+  `commission_types.counts_for_extras` (Convenio **sí** suma; PO y CONT no). Nunca `cambio_plan`.
+- **Viático** = `commission_salespeople.allowance_per_million` por cada millón **completo** (100.000).
+- **Bonificación** = % del tramo más alto alcanzado (`commission_bonus_tiers`), sobre toda la base. Hoy
+  sólo Rossana: 15 % desde 4.500.000 y 20 % desde 6.000.000.
+- `commission_apply_extras` los carga como ajustes `is_auto` al generar el borrador y al recalcular. Un
+  viático o bonificación **a mano** manda: no se pisa ni se agrega otro.
+- Al aplicarla nada cambia hasta cargar los parámetros (Reglas → vendedores; Configuración → tipos).
+- Sin confirmar: si Catherin cobra viático (en noviembre sumó 2.174.545 y no se le pagó).
+
 ### Reporte de liquidación en Excel (aplicado en US test el 2026-10-08)
 
 Reproduce la planilla "Comisiones <mes>.xlsx" (una hoja por vendedor + Resumen).

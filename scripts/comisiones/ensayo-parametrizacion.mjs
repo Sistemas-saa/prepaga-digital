@@ -179,13 +179,13 @@ ok(v1[0].s === v0[0].s && v1[0].c === v0[0].c, 'sales y clients sin un solo camb
 const script = readFileSync(new URL('../../sql/aplicar-comisiones-parametrizacion.sql', import.meta.url), 'utf8').replace(/\r?\n/g, '\r\n');
 await falla(script.slice(0, script.indexOf('$aplicar$;') + 10), /parece BR produccion/, 'el script se niega a correr en BR produccion');
 await db.exec(`SELECT set_config('app.ensayo','on',false)`);
-const controles = async (m) => { const c = (await db.exec(script)).at(-1).rows; ok(c.length === 13 && c.every((x) => x.estado === 'OK'), m, c); };
-await controles('script re-ejecutado sobre la base ya migrada: 13 controles OK');
+const controles = async (m) => { const c = (await db.exec(script)).at(-1).rows; ok(c.length === 15 && c.every((x) => x.estado === 'OK'), m, c); };
+await controles('script re-ejecutado sobre la base ya migrada: 15 controles OK');
 // Y desde el estado real de US test: sin ninguna de las tres.
 await db.exec(`DELETE FROM public.commission_sale_types; DROP TABLE public.commission_sale_types, public.commission_salesperson_rates, public.commission_types;
   DROP FUNCTION public.commission_payment_candidates(uuid,uuid,date,date); UPDATE public.commission_settings SET accrual_event='venta_completada';
   DROP TABLE public.commission_sale_payments;`);
 await db.exec(R('supabase/migrations/20261007000001_commission_report_additive.sql').match(/CREATE OR REPLACE FUNCTION public\.commission_calculate_sale[\s\S]*?\nEND;\n\$\w*\$;/)[0]);
-await controles('script desde cero (faltan las 3 migraciones): 13 controles OK');
+await controles('script desde cero (faltan las 3 migraciones): 15 controles OK');
 
 console.log(fallas ? `\n${fallas} FALLA(S)` : '\nTODO OK'); process.exit(fallas ? 1 : 0);

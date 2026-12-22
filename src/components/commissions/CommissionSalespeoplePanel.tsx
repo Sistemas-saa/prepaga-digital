@@ -6,8 +6,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { AllowanceInput, RatesDialog } from '@/components/commissions/CommissionSalespersonParams';
-import { useCommissionCatalog, useCommissionSalespeople, useCommissionSalespersonParams, useSaveCommissionSalesperson } from '@/hooks/useCommissions';
+import { AllowanceInput, ExtrasButton, ExtrasDialog, RatesDialog } from '@/components/commissions/CommissionSalespersonParams';
+import { useCommissionCatalog, useCommissionExtrasParams, useCommissionSalespeople, useCommissionSalespersonParams, useSaveCommissionSalesperson } from '@/hooks/useCommissions';
 import { formatDateOnly } from '@/lib/dateOnly';
 import { commissionPersonName } from '@/types/commissions';
 import type { CommissionBase } from '@/types/commissions';
@@ -24,6 +24,9 @@ export function CommissionSalespeoplePanel() {
   const configs = useCommissionSalespeople();
   const save = useSaveCommissionSalesperson();
   const params = useCommissionSalespersonParams();
+  const extras = useCommissionExtrasParams();
+  const [extrasOf, setExtrasOf] = useState<string | null>(null);
+  const extrasPerson = (configs.data || []).find((row) => row.salesperson_id === extrasOf);
   const [ratesOf, setRatesOf] = useState<string | null>(null);
   const ratesPerson = (configs.data || []).find((row) => row.salesperson_id === ratesOf);
   const [salespersonId, setSalespersonId] = useState('');
@@ -47,7 +50,7 @@ export function CommissionSalespeoplePanel() {
       <Button disabled={!salespersonId || save.isPending} onClick={() => save.mutate({ salesperson_id: salespersonId, is_active: true, default_percent: percentOf(defaultPercent), default_base: defaultBase })}>Habilitar vendedor</Button>
     </div>
     <p className="text-xs text-muted-foreground">Dejá el porcentaje vacío para que las ventas sin regla sigan bloqueando la liquidación en lugar de comisionar por defecto.</p>
-    <Table><TableHeader><TableRow><TableHead>Vendedor</TableHead><TableHead>% por defecto</TableHead><TableHead>Base</TableHead>{params.data && <TableHead>Viático habitual</TableHead>}<TableHead>Activo</TableHead></TableRow></TableHeader><TableBody>{(configs.data || []).map((row) => <TableRow key={row.salesperson_id}>
+    <Table><TableHeader><TableRow><TableHead>Vendedor</TableHead><TableHead>% por defecto</TableHead><TableHead>Base</TableHead>{params.data && <TableHead>{extras.data ? 'Viático fijo' : 'Viático habitual'}</TableHead>}{extras.data && <TableHead>Viático y bonificación por ventas</TableHead>}<TableHead>Activo</TableHead></TableRow></TableHeader><TableBody>{(configs.data || []).map((row) => <TableRow key={row.salesperson_id}>
       <TableCell>{row.display_name}<div className="text-xs text-muted-foreground">{row.email || '—'}</div></TableCell>
       <TableCell><Input type="number" min="0" max="100" step="0.01" className="w-28" placeholder="Sin definir" defaultValue={row.default_percent ?? ''} onBlur={(e) => {
         const next = percentOf(e.target.value);
@@ -58,8 +61,10 @@ export function CommissionSalespeoplePanel() {
       })()}</button>}</TableCell>
       <TableCell><Select value={row.default_base} onValueChange={(v) => save.mutate({ salesperson_id: row.salesperson_id, is_active: row.is_active, default_percent: row.default_percent, default_base: v as CommissionBase })}><SelectTrigger className="w-48"><SelectValue>{BASE_LABEL[row.default_base]}</SelectValue></SelectTrigger><SelectContent><SelectItem value="sale_total_amount">Monto de la venta</SelectItem><SelectItem value="plan_price">Precio del plan</SelectItem><SelectItem value="net_of_fee_and_tax">Neto de gasto adm. e IVA</SelectItem></SelectContent></Select></TableCell>
       {params.data && <TableCell><AllowanceInput person={row} /></TableCell>}
+      {extras.data && <TableCell><ExtrasButton person={row} onClick={() => setExtrasOf(row.salesperson_id)} /></TableCell>}
       <TableCell><Switch checked={row.is_active} disabled={save.isPending} onCheckedChange={(is_active) => save.mutate({ salesperson_id: row.salesperson_id, is_active, default_percent: row.default_percent, default_base: row.default_base })} /></TableCell>
     </TableRow>)}</TableBody></Table>
     {ratesPerson && <RatesDialog person={ratesPerson} onClose={() => setRatesOf(null)} />}
+    {extrasPerson && <ExtrasDialog person={extrasPerson} onClose={() => setExtrasOf(null)} />}
   </CardContent></Card>;
 }

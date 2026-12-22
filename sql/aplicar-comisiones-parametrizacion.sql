@@ -1139,6 +1139,228 @@ $paso2$, chr(13), '');
     ON CONFLICT (version) DO NOTHING;
   END IF;
 
+  -- 20261222000002_commission_extras
+  IF true THEN
+    EXECUTE replace($paso3$
+-- ============================================================================
+-- Comisiones: bonificacion y viatico calculados (reglas del cliente, 2026-12-22).
+--
+--   Base   = comisiones de venta nueva + reingreso + inclusion, mas los tipos
+--            propios marcados con counts_for_extras (p. ej. Convenio). NO suman
+--            cambio de plan, PO ni CONT.
+--   Viatico      = commission_salespeople.allowance_per_million por cada millon
+--                  COMPLETO de la base.
+--   Bonificacion = % del tramo mas alto alcanzado, sobre TODA la base
+--                  (commission_bonus_tiers, por vendedor).
+--
+-- Comprobado con las planillas: base 7.424.545 -> viatico 700.000 y 20 % =
+-- 1.484.909 (noviembre); base 4.515.455 -> 400.000 y 15 % = 677.318 (junio).
+--
+-- Los dos se cargan como ajustes del borrador (is_auto = true): se ven, se
+-- pueden borrar y se recalculan. Los cargados a mano nunca se tocan.
+--
+-- ADITIVO e idempotente. Sin parametros cargados no cambia nada: ninguna
+-- funcion existente se reemplaza y ningun calculo de venta se modifica.
+-- ============================================================================
+
+-- 1. Parametros -----------------------------------------------------------------
+ALTER TABLE public.commission_types ADD COLUMN IF NOT EXISTS counts_for_extras boolean NOT NULL DEFAULT false;
+COMMENT ON COLUMN public.commission_types.counts_for_extras IS
+  'Las comisiones de este tipo suman a la base del viatico y la bonificacion. Los del sistema ya estan definidos: suman venta_nueva, reingreso y alta_adherente; cambio_plan no.';
+GRANT UPDATE (counts_for_extras) ON TABLE public.commission_types TO authenticated;
+
+ALTER TABLE public.commission_salespeople ADD COLUMN IF NOT EXISTS allowance_per_million numeric(14,2);
+ALTER TABLE public.commission_salespeople DROP CONSTRAINT IF EXISTS commission_salespeople_allowance_per_million_check;
+ALTER TABLE public.commission_salespeople ADD CONSTRAINT commission_salespeople_allowance_per_million_check
+  CHECK (allowance_per_million IS NULL OR allowance_per_million >= 0);
+COMMENT ON COLUMN public.commission_salespeople.allowance_per_million IS
+  'Viatico por cada millon completo de la base. NULL o 0 = no cobra viatico calculado.';
+
+CREATE TABLE IF NOT EXISTS public.commission_bonus_tiers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL,
+  salesperson_id uuid NOT NULL,
+  min_base numeric(14,2) NOT NULL,
+  percent numeric(5,2) NOT NULL,
+  created_by uuid DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT commission_bonus_tiers_min_base_check CHECK (min_base >= 0),
+  CONSTRAINT commission_bonus_tiers_percent_check CHECK (percent >= 0 AND percent <= 100),
+  CONSTRAINT commission_bonus_tiers_key UNIQUE (company_id, salesperson_id, min_base),
+  CONSTRAINT commission_bonus_tiers_salesperson_fkey
+    FOREIGN KEY (company_id, salesperson_id)
+    REFERENCES public.commission_salespeople (company_id, salesperson_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS commission_bonus_tiers_created_by_idx
+  ON public.commission_bonus_tiers (created_by) WHERE created_by IS NOT NULL;
+COMMENT ON TABLE public.commission_bonus_tiers IS
+  'Tramos de bonificacion por vendedor. Rige el de mayor min_base <= base, sobre toda la base. Sin filas, no hay bonificacion.';
+
+ALTER TABLE public.commission_bonus_tiers ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS commission_bonus_tiers_read ON public.commission_bonus_tiers;
+CREATE POLICY commission_bonus_tiers_read ON public.commission_bonus_tiers
+FOR SELECT TO authenticated USING (public.commission_can_read_company(company_id));
+DROP POLICY IF EXISTS commission_bonus_tiers_insert ON public.commission_bonus_tiers;
+CREATE POLICY commission_bonus_tiers_insert ON public.commission_bonus_tiers
+FOR INSERT TO authenticated WITH CHECK (public.commission_can_write_company(company_id));
+DROP POLICY IF EXISTS commission_bonus_tiers_delete ON public.commission_bonus_tiers;
+CREATE POLICY commission_bonus_tiers_delete ON public.commission_bonus_tiers
+FOR DELETE TO authenticated USING (public.commission_can_write_company(company_id));
+REVOKE ALL ON TABLE public.commission_bonus_tiers FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, DELETE ON TABLE public.commission_bonus_tiers TO authenticated;
+
+
+-- 2. Marca de ajuste calculado ----------------------------------------------------
+ALTER TABLE public.commission_period_adjustments ADD COLUMN IF NOT EXISTS is_auto boolean NOT NULL DEFAULT false;
+COMMENT ON COLUMN public.commission_period_adjustments.is_auto IS
+  'true = lo cargo commission_apply_extras y se reemplaza al recalcular. false = cargado a mano (o sugerido): nunca se pisa.';
+CREATE UNIQUE INDEX IF NOT EXISTS commission_period_adjustments_auto_key
+  ON public.commission_period_adjustments (period_id, concept) WHERE is_auto;
+
+
+-- Lo cargado a mano manda tambien si llega DESPUES del calculado: sin esto
+-- quedarian los dos y se pagaria dos veces.
+CREATE OR REPLACE FUNCTION public.commission_manual_replaces_auto()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+BEGIN
+  DELETE FROM public.commission_period_adjustments a
+  WHERE a.period_id = NEW.period_id AND a.concept = NEW.concept AND a.is_auto;
+  RETURN NULL;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.commission_manual_replaces_auto() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS commission_period_adjustments_manual_wins ON public.commission_period_adjustments;
+CREATE TRIGGER commission_period_adjustments_manual_wins
+AFTER INSERT ON public.commission_period_adjustments
+FOR EACH ROW WHEN (NOT NEW.is_auto AND NEW.item_id IS NULL AND NEW.concept IN ('viatico', 'bonificacion'))
+EXECUTE FUNCTION public.commission_manual_replaces_auto();
+
+
+-- 3. Calculo (solo lectura) ---------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.commission_period_extras(p_period_id uuid)
+RETURNS TABLE (
+  base_amount numeric, excluded_amount numeric,
+  allowance_per_million numeric, allowance_amount numeric,
+  bonus_percent numeric, bonus_amount numeric
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  v_period public.commission_periods%ROWTYPE;
+  v_decimals integer;
+BEGIN
+  SELECT * INTO v_period FROM public.commission_periods p WHERE p.id = p_period_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'commission period not found' USING ERRCODE = 'P0002'; END IF;
+  PERFORM public.commission_authorize_company(v_period.company_id, false);
+
+  SELECT GREATEST(COALESCE(MAX(ccs.decimal_places), 0), 0) INTO v_decimals
+  FROM public.company_currency_settings ccs WHERE ccs.company_id = v_period.company_id;
+
+  -- El tipo sale del item (con el que se liquido), no de la venta.
+  SELECT COALESCE(sum(i.commission_amount) FILTER (WHERE i.cuenta), 0),
+         COALESCE(sum(i.commission_amount) FILTER (WHERE NOT i.cuenta), 0)
+    INTO base_amount, excluded_amount
+  FROM (
+    SELECT ci.commission_amount,
+           (t.tipo IN ('venta_nueva', 'reingreso', 'alta_adherente') OR COALESCE(ct.counts_for_extras, false)) AS cuenta
+    FROM public.commission_items ci
+    CROSS JOIN LATERAL (SELECT COALESCE(ci.sale_type, ci.rule_snapshot->>'sale_type', 'venta_nueva') AS tipo) t
+    LEFT JOIN public.commission_types ct ON ct.company_id = ci.company_id AND ct.code = t.tipo
+    WHERE ci.period_id = p_period_id
+  ) i;
+
+  SELECT COALESCE(cs.allowance_per_million, 0) INTO allowance_per_million
+  FROM public.commission_salespeople cs
+  WHERE cs.company_id = v_period.company_id AND cs.salesperson_id = v_period.salesperson_id;
+  allowance_per_million := COALESCE(allowance_per_million, 0);
+  allowance_amount := round(floor(base_amount / 1000000) * allowance_per_million, v_decimals);
+
+  SELECT bt.percent INTO bonus_percent
+  FROM public.commission_bonus_tiers bt
+  WHERE bt.company_id = v_period.company_id AND bt.salesperson_id = v_period.salesperson_id
+    AND bt.min_base <= base_amount
+  ORDER BY bt.min_base DESC LIMIT 1;
+  bonus_percent := COALESCE(bonus_percent, 0);
+  bonus_amount := round(base_amount * bonus_percent / 100, v_decimals);
+  RETURN NEXT;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.commission_period_extras(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.commission_period_extras(uuid) TO authenticated;
+
+
+-- 4. Cargar o recalcular en el borrador -----------------------------------------------
+--    Devuelve los conceptos cargados y los que se saltearon porque ya habia uno
+--    a mano: pagar los dos seria pagar dos veces.
+CREATE OR REPLACE FUNCTION public.commission_apply_extras(p_period_id uuid)
+RETURNS TABLE (applied text[], skipped text[])
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  v_period public.commission_periods%ROWTYPE;
+  v_x record;
+  v_manual text[];
+  v_user_id uuid := (SELECT auth.uid());
+BEGIN
+  SELECT * INTO v_period FROM public.commission_periods p WHERE p.id = p_period_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'commission period not found' USING ERRCODE = 'P0002'; END IF;
+  PERFORM public.commission_authorize_company(v_period.company_id, true);
+  IF v_period.status <> 'borrador' THEN RAISE EXCEPTION 'only draft periods accept adjustments' USING ERRCODE = '55000'; END IF;
+
+  SELECT * INTO v_x FROM public.commission_period_extras(p_period_id);
+  SELECT COALESCE(array_agg(DISTINCT a.concept), '{}') INTO v_manual
+  FROM public.commission_period_adjustments a
+  WHERE a.period_id = p_period_id AND NOT a.is_auto AND a.item_id IS NULL AND a.concept IN ('viatico', 'bonificacion');
+
+  applied := '{}'; skipped := '{}';
+  PERFORM set_config('app.commission_rpc_mutation', 'on', true);
+  DELETE FROM public.commission_period_adjustments a WHERE a.period_id = p_period_id AND a.is_auto;
+
+  IF v_x.allowance_amount > 0 THEN
+    IF 'viatico' = ANY (v_manual) THEN skipped := skipped || 'viatico'::text;
+    ELSE
+      INSERT INTO public.commission_period_adjustments (period_id, company_id, concept, calc_mode, amount, sign, notes, created_by, is_auto)
+      VALUES (p_period_id, v_period.company_id, 'viatico', 'amount', v_x.allowance_amount, 1,
+        format('%s por cada millón de %s',
+          replace(to_char(v_x.allowance_per_million, 'FM999,999,999,990'), ',', '.'),
+          replace(to_char(v_x.base_amount, 'FM999,999,999,990'), ',', '.')),
+        v_user_id, true);
+      applied := applied || 'viatico'::text;
+    END IF;
+  END IF;
+
+  IF v_x.bonus_amount > 0 THEN
+    IF 'bonificacion' = ANY (v_manual) THEN skipped := skipped || 'bonificacion'::text;
+    ELSE
+      INSERT INTO public.commission_period_adjustments (period_id, company_id, concept, calc_mode, base_amount, percent, amount, sign, notes, created_by, is_auto)
+      VALUES (p_period_id, v_period.company_id, 'bonificacion', 'percent', v_x.base_amount, v_x.bonus_percent, v_x.bonus_amount, 1,
+        'Por tramo alcanzado', v_user_id, true);
+      applied := applied || 'bonificacion'::text;
+    END IF;
+  END IF;
+  RETURN NEXT;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.commission_apply_extras(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.commission_apply_extras(uuid) TO authenticated;
+
+$paso3$, chr(13), '');
+  END IF;
+  IF to_regclass('supabase_migrations.schema_migrations') IS NOT NULL THEN
+    INSERT INTO supabase_migrations.schema_migrations (version, name, statements)
+    VALUES ('20261222000002', 'commission_extras', ARRAY['-- aplicada por sql/aplicar-comisiones-parametrizacion.sql'])
+    ON CONFLICT (version) DO NOTHING;
+  END IF;
+
   -- Con las tablas nuevas vacias, ningun calculo puede cambiar.
   EXECUTE 'SELECT NOT EXISTS (SELECT 1 FROM public.commission_sale_types) AND NOT EXISTS (SELECT 1 FROM public.commission_salesperson_rates)' INTO v_vacias;
   v_despues := (SELECT count(*) || ':' || COALESCE(md5(string_agg(c::text, '|' ORDER BY s.id)), '-') FROM public.sales s CROSS JOIN LATERAL public.commission_calculate_sale(s.id) c);
@@ -1164,5 +1386,7 @@ SELECT control, CASE WHEN ok THEN 'OK' ELSE 'FALTA' END AS estado FROM (VALUES
   ('calculo no expuesto a la API', NOT has_function_privilege('authenticated', 'public.commission_calculate_sale(uuid)', 'EXECUTE')),
   ('RPC commission_create_type', has_function_privilege('authenticated', 'public.commission_create_type(uuid,text,text,text,text,numeric,numeric,text,numeric,date)', 'EXECUTE') AND NOT has_function_privilege('anon', 'public.commission_create_type(uuid,text,text,text,text,numeric,numeric,text,numeric,date)', 'EXECUTE')),
   ('RPC commission_set_sales_type', has_function_privilege('authenticated', 'public.commission_set_sales_type(uuid[],text)', 'EXECUTE') AND NOT has_function_privilege('anon', 'public.commission_set_sales_type(uuid[],text)', 'EXECUTE')),
-  ('RPC commission_sale_alerts', has_function_privilege('authenticated', 'public.commission_sale_alerts(uuid,uuid,date,date)', 'EXECUTE') AND NOT has_function_privilege('anon', 'public.commission_sale_alerts(uuid,uuid,date,date)', 'EXECUTE'))
+  ('RPC commission_sale_alerts', has_function_privilege('authenticated', 'public.commission_sale_alerts(uuid,uuid,date,date)', 'EXECUTE') AND NOT has_function_privilege('anon', 'public.commission_sale_alerts(uuid,uuid,date,date)', 'EXECUTE')),
+  ('tabla commission_bonus_tiers con RLS', COALESCE((SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass('public.commission_bonus_tiers')), false)),
+  ('RPC de viatico y bonificacion', 2 = (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('commission_period_extras','commission_apply_extras') AND has_function_privilege('authenticated', oid, 'EXECUTE') AND NOT has_function_privilege('anon', oid, 'EXECUTE')))
 ) AS t(control, ok);

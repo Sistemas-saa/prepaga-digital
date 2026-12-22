@@ -866,6 +866,44 @@ export type Database = {
           },
         ]
       }
+      commission_bonus_tiers: {
+        Row: {
+          company_id: string
+          created_at: string
+          created_by: string | null
+          id: string
+          min_base: number
+          percent: number
+          salesperson_id: string
+        }
+        Insert: {
+          company_id: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          min_base: number
+          percent: number
+          salesperson_id: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          min_base?: number
+          percent?: number
+          salesperson_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commission_bonus_tiers_salesperson_fkey"
+            columns: ["company_id", "salesperson_id"]
+            isOneToOne: false
+            referencedRelation: "commission_salespeople"
+            referencedColumns: ["company_id", "salesperson_id"]
+          },
+        ]
+      }
       commission_items: {
         Row: {
           base_amount: number
@@ -1005,6 +1043,7 @@ export type Database = {
           created_at: string
           created_by: string
           id: string
+          is_auto: boolean
           item_id: string | null
           notes: string | null
           percent: number | null
@@ -1020,6 +1059,7 @@ export type Database = {
           created_at?: string
           created_by: string
           id?: string
+          is_auto?: boolean
           item_id?: string | null
           notes?: string | null
           percent?: number | null
@@ -1035,6 +1075,7 @@ export type Database = {
           created_at?: string
           created_by?: string
           id?: string
+          is_auto?: boolean
           item_id?: string | null
           notes?: string | null
           percent?: number | null
@@ -1336,6 +1377,7 @@ export type Database = {
       }
       commission_salespeople: {
         Row: {
+          allowance_per_million: number | null
           company_id: string
           created_at: string
           default_base: string
@@ -1347,6 +1389,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          allowance_per_million?: number | null
           company_id: string
           created_at?: string
           default_base?: string
@@ -1358,6 +1401,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          allowance_per_million?: number | null
           company_id?: string
           created_at?: string
           default_base?: string
@@ -1525,6 +1569,7 @@ export type Database = {
         Row: {
           code: string
           company_id: string
+          counts_for_extras: boolean
           created_at: string
           id: string
           is_active: boolean
@@ -1535,6 +1580,7 @@ export type Database = {
         Insert: {
           code: string
           company_id: string
+          counts_for_extras?: boolean
           created_at?: string
           id?: string
           is_active?: boolean
@@ -1545,6 +1591,7 @@ export type Database = {
         Update: {
           code?: string
           company_id?: string
+          counts_for_extras?: boolean
           created_at?: string
           id?: string
           is_active?: boolean
@@ -6399,6 +6446,13 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      commission_apply_extras: {
+        Args: { p_period_id: string }
+        Returns: {
+          applied: string[]
+          skipped: string[]
+        }[]
+      }
       commission_authorize_company: {
         Args: { p_company_id: string; p_write?: boolean }
         Returns: undefined
@@ -6579,6 +6633,17 @@ export type Database = {
           sale_type: string
           settled_outside: boolean
           total_amount: number
+        }[]
+      }
+      commission_period_extras: {
+        Args: { p_period_id: string }
+        Returns: {
+          allowance_amount: number
+          allowance_per_million: number
+          base_amount: number
+          bonus_amount: number
+          bonus_percent: number
+          excluded_amount: number
         }[]
       }
       commission_preview: {

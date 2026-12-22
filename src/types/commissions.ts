@@ -199,6 +199,8 @@ export interface CommissionAdjustment {
   amount: number;
   sign: 1 | -1;
   notes: string | null;
+  /** Lo cargó `commission_apply_extras`: se reemplaza al recalcular. */
+  is_auto?: boolean;
   created_by: string;
   created_at: string;
 }
@@ -264,6 +266,8 @@ export interface CommissionType {
   name: string;
   report_code: string | null;
   is_active: boolean;
+  /** Suma a la base del viático y la bonificación. `undefined` = la base no tiene la columna. */
+  counts_for_extras?: boolean;
 }
 
 export interface CommissionTypeInput {
@@ -293,6 +297,25 @@ export interface CommissionSalespersonRate {
   percent: number;
   base: CommissionBase;
   valid_from: string;
+}
+
+/** Tramo de bonificación: rige el de mayor `min_base` alcanzado, sobre toda la base. */
+export interface CommissionBonusTier {
+  id: string;
+  salesperson_id: string;
+  min_base: number;
+  percent: number;
+}
+
+/** Fila de la RPC `commission_period_extras`: lo que corresponde según los parámetros de hoy. */
+export interface CommissionPeriodExtras {
+  base_amount: number;
+  /** Comisiones del período que no suman (cambio de plan, PO, CONT...). */
+  excluded_amount: number;
+  allowance_per_million: number;
+  allowance_amount: number;
+  bonus_percent: number;
+  bonus_amount: number;
 }
 
 export type CommissionAlertCode = 'fecha_inicio_dudosa' | 'inicio_antes_del_corte' | 'posible_duplicada' | 'posible_cambio_plan';

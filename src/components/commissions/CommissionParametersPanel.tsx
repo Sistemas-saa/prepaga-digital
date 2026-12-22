@@ -46,6 +46,7 @@ function TypesCard() {
   const { formatCurrency } = useCurrencySettings();
   const [open, setOpen] = useState(false);
   if (!supported) return null;
+  const hasExtras = types.some((type) => type.counts_for_extras !== undefined);
 
   const ruleSummary = (code: string) => {
     const own = (rules.data || []).filter((rule) => rule.is_active && rule.sale_type === code);
@@ -65,7 +66,7 @@ function TypesCard() {
       <Button onClick={() => setOpen(true)}><Plus className="mr-2 h-4 w-4" />Nuevo tipo</Button>
     </CardHeader>
     <CardContent><div className="overflow-x-auto"><Table>
-      <TableHeader><TableRow><TableHead>Nombre</TableHead><TableHead>Código en el Excel</TableHead><TableHead>Paga</TableHead><TableHead>Activo</TableHead></TableRow></TableHeader>
+      <TableHeader><TableRow><TableHead>Nombre</TableHead><TableHead>Código en el Excel</TableHead><TableHead>Paga</TableHead>{hasExtras && <TableHead>Suma para viático y bonificación</TableHead>}<TableHead>Activo</TableHead></TableRow></TableHeader>
       <TableBody>
         {types.map((type) => <TableRow key={type.id} className={type.is_active ? '' : 'opacity-60'}>
           <TableCell className="font-medium">{type.name}</TableCell>
@@ -74,6 +75,7 @@ function TypesCard() {
             if (next !== type.report_code) update.mutate({ id: type.id, report_code: next });
           }} /></TableCell>
           <TableCell className="text-sm">{rules.isSuccess ? ruleSummary(type.code) : '…'}</TableCell>
+          {hasExtras && <TableCell><Switch aria-label={`${type.name} suma para viático y bonificación`} checked={Boolean(type.counts_for_extras)} disabled={update.isPending} onCheckedChange={(counts_for_extras) => update.mutate({ id: type.id, counts_for_extras })} /></TableCell>}
           <TableCell><Switch aria-label={`${type.name} activo`} checked={type.is_active} disabled={update.isPending} onCheckedChange={(is_active) => update.mutate({ id: type.id, is_active })} /></TableCell>
         </TableRow>)}
         {!types.length && <TableRow><TableCell colSpan={4} className="py-8 text-center text-muted-foreground">Todavía no hay tipos propios. Los del sistema (venta nueva, reingreso, inclusión y cambio de plan) ya están disponibles.</TableCell></TableRow>}

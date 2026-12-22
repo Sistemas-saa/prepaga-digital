@@ -1,6 +1,6 @@
 // Genera sql/aplicar-comisiones-parametrizacion.sql, para pegar en el SQL Editor
 // de US TEST. Una sola sentencia DO: o entra todo o no entra nada. Aplica lo que
-// falte de 20261221000001, 20261221000002 y 20261222000001.
+// falte de 20261221000001, 20261221000002, 20261222000001 y 20261222000002.
 //   node scripts/comisiones/build-aplicar-parametrizacion.mjs
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -9,6 +9,7 @@ const VERSIONES = [
   ['20261221000001', 'commission_payment_selection', `to_regclass('public.commission_sale_payments') IS NULL`],
   ['20261221000002', 'commission_settled_outside', `NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='commission_sale_payments' AND column_name='outcome')`],
   ['20261222000001', 'commission_parametrization', 'true'], // idempotente
+  ['20261222000002', 'commission_extras', 'true'], // idempotente
 ];
 const pasos = VERSIONES.map(([v, nombre, falta], i) => {
   const sql = readFileSync(url(`supabase/migrations/${v}_${nombre}.sql`), 'utf8').replace(/\r/g, '');
@@ -77,7 +78,9 @@ SELECT control, CASE WHEN ok THEN 'OK' ELSE 'FALTA' END AS estado FROM (VALUES
   ('calculo no expuesto a la API', NOT has_function_privilege('authenticated', 'public.commission_calculate_sale(uuid)', 'EXECUTE')),
   ('RPC commission_create_type', has_function_privilege('authenticated', 'public.commission_create_type(uuid,text,text,text,text,numeric,numeric,text,numeric,date)', 'EXECUTE') AND NOT has_function_privilege('anon', 'public.commission_create_type(uuid,text,text,text,text,numeric,numeric,text,numeric,date)', 'EXECUTE')),
   ('RPC commission_set_sales_type', has_function_privilege('authenticated', 'public.commission_set_sales_type(uuid[],text)', 'EXECUTE') AND NOT has_function_privilege('anon', 'public.commission_set_sales_type(uuid[],text)', 'EXECUTE')),
-  ('RPC commission_sale_alerts', has_function_privilege('authenticated', 'public.commission_sale_alerts(uuid,uuid,date,date)', 'EXECUTE') AND NOT has_function_privilege('anon', 'public.commission_sale_alerts(uuid,uuid,date,date)', 'EXECUTE'))
+  ('RPC commission_sale_alerts', has_function_privilege('authenticated', 'public.commission_sale_alerts(uuid,uuid,date,date)', 'EXECUTE') AND NOT has_function_privilege('anon', 'public.commission_sale_alerts(uuid,uuid,date,date)', 'EXECUTE')),
+  ('tabla commission_bonus_tiers con RLS', COALESCE((SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass('public.commission_bonus_tiers')), false)),
+  ('RPC de viatico y bonificacion', 2 = (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('commission_period_extras','commission_apply_extras') AND has_function_privilege('authenticated', oid, 'EXECUTE') AND NOT has_function_privilege('anon', oid, 'EXECUTE')))
 ) AS t(control, ok);
 `, 'utf8');
 console.log('OK sql/aplicar-comisiones-parametrizacion.sql');
