@@ -3,12 +3,28 @@ export type CommissionCalcMode = 'percent' | 'fixed';
 export type CommissionBase = 'plan_price' | 'sale_total_amount' | 'per_adherent' | 'net_of_fee_and_tax';
 export type CommissionPeriodStatus = 'borrador' | 'cerrada' | 'pagada' | 'anulada';
 
+/**
+ * Cuándo una venta entra en una liquidación.
+ * - `venta_completada` / `firma_completa`: por fecha de venta.
+ * - `inicio_contrato_pagado`: por fecha de inicio de contrato, y sólo si quien
+ *   liquida marcó en la grilla que el cliente pagó.
+ */
+export type CommissionAccrualEvent = 'firma_completa' | 'venta_completada' | 'inicio_contrato_pagado';
+
 export interface CommissionSettings {
   company_id: string;
-  accrual_event: 'firma_completa' | 'venta_completada';
+  accrual_event: CommissionAccrualEvent;
+  /** Solo modo `inicio_contrato_pagado`: contratos con inicio anterior no se liquidan en el sistema. */
+  contract_start_from: string | null;
   liquidation_prefix: string;
   next_liquidation_number: number;
   is_enabled: boolean;
+  /** (total − gasto adm.) / divisor. 1,10 = IVA del 10 %. */
+  tax_divisor: number;
+  maternity_extra_amount: number | null;
+  /** Avisos (migración 20261222000001): ausentes si la base no la tiene. */
+  alert_start_days?: number;
+  alert_duplicate_months?: number;
   created_at?: string;
   updated_at?: string;
 }
@@ -18,6 +34,7 @@ export interface CommissionPlanSetting {
   company_id: string;
   plan_id: string;
   group_type: CommissionGroupType;
+  report_code: string | null;
   is_active: boolean;
   plans?: { id: string; name: string } | null;
 }
@@ -58,6 +75,8 @@ export interface CommissionPeriod {
   salesperson_id: string;
   salesperson_name: string;
   total_amount: number;
+  /** Σ ítems (commission_period_payable.total_items); total_amount vale 0 hasta cerrar. */
+  items_total?: number | null;
   currency_code: string;
   closed_at: string | null;
   paid_at: string | null;
@@ -107,6 +126,33 @@ export interface CommissionPreviewItem {
   error_code?: string | null;
   calc_mode?: CommissionCalcMode | null;
   base_type?: CommissionBase | null;
+}
+
+/** Fila de la RPC `commission_payment_candidates` (grilla "Pagó"). */
+export interface CommissionPaymentCandidate {
+  sale_id: string;
+  contract_number: string | null;
+  /** NULL → la fila viene con error `missing_contract_start` y no se puede liquidar. */
+  contract_start_date: string | null;
+  sale_date: string | null;
+  client_name: string;
+  client_display_id: string | null;
+  plan_name: string;
+  sale_type: string | null;
+  group_type: CommissionGroupType | null;
+  total_amount: number | null;
+  is_paid: boolean;
+  paid_confirmed_at: string | null;
+  rule_id: string | null;
+  calc_mode: CommissionCalcMode | null;
+  percent: number | null;
+  base_type: CommissionBase | null;
+  base_amount: number | null;
+  commission_amount: number | null;
+  error_code: string | null;
+  /** Marcada "Ya liquidada fuera del sistema": no se liquida nunca (se puede deshacer). */
+  settled_outside: boolean;
+  mark_notes: string | null;
 }
 
 export interface CommissionPreviewParams {
@@ -208,4 +254,58 @@ export interface CommissionExportRow {
   admin_fee: number | null;
   tax_divisor: number | null;
   sale_total_amount: number | null;
+}
+
+/** Tipo de comisión propio de la empresa (convenio, PO...), además de los 4 `sale_type`. */
+export interface CommissionType {
+  id: string;
+  company_id: string;
+  code: string;
+  name: string;
+  report_code: string | null;
+  is_active: boolean;
+}
+
+export interface CommissionTypeInput {
+  name: string;
+  report_code: string;
+  calc_mode: CommissionCalcMode;
+  percent: number | null;
+  fixed_amount: number | null;
+  base: CommissionBase;
+  admin_fee: number | null;
+  valid_from: string;
+}
+
+export interface CommissionAdminFee {
+  id: string;
+  sale_type: string;
+  amount: number;
+  valid_from: string;
+  valid_to: string | null;
+  is_active: boolean;
+}
+
+/** % del vendedor para ventas desde `valid_from`. Sin filas rige `default_percent`. */
+export interface CommissionSalespersonRate {
+  id: string;
+  salesperson_id: string;
+  percent: number;
+  base: CommissionBase;
+  valid_from: string;
+}
+
+export type CommissionAlertCode = 'fecha_inicio_dudosa' | 'inicio_antes_del_corte' | 'posible_duplicada' | 'posible_cambio_plan';
+
+/** Fila de la RPC `commission_sale_alerts`. Avisa, no bloquea. */
+export interface CommissionSaleAlert {
+  sale_id: string;
+  contract_number: string | null;
+  client_name: string;
+  sale_date: string | null;
+  contract_start_date: string | null;
+  /** false = la grilla NO la muestra (p. ej. inicio cargado en el año 2000). */
+  in_grid: boolean;
+  alert: CommissionAlertCode;
+  detail: string;
 }

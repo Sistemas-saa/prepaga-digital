@@ -11,6 +11,7 @@ import {
   useAddCommissionAdjustment,
   useCommissionAdjustments,
   useCommissionPayable,
+  useCommissionSalespersonParams,
   useDeleteCommissionAdjustment,
   useSuggestMaternityAdjustments,
 } from '@/hooks/useCommissions';
@@ -29,6 +30,7 @@ const CONCEPT_LABEL: Record<CommissionAdjustmentConcept, string> = {
 
 interface Props {
   periodId: string;
+  salespersonId: string;
   currencyCode: string;
   /** Sólo un período en borrador acepta altas y bajas (lo exige también la base). */
   editable: boolean;
@@ -39,12 +41,13 @@ interface Props {
  * No modifica el total de la liquidación (Σ ítems): el "total a cobrar" sale de
  * la vista `commission_period_payable`.
  */
-export function CommissionAdjustmentsCard({ periodId, currencyCode, editable }: Props) {
+export function CommissionAdjustmentsCard({ periodId, salespersonId, currencyCode, editable }: Props) {
   const adjustments = useCommissionAdjustments(periodId);
   const payable = useCommissionPayable(periodId);
   const add = useAddCommissionAdjustment();
   const remove = useDeleteCommissionAdjustment();
   const suggest = useSuggestMaternityAdjustments();
+  const params = useCommissionSalespersonParams();
 
   const [concept, setConcept] = useState<CommissionAdjustmentConcept>('viatico');
   const [mode, setMode] = useState<'amount' | 'percent'>('amount');
@@ -84,6 +87,8 @@ export function CommissionAdjustmentsCard({ periodId, currencyCode, editable }: 
 
   const list = adjustments.data || [];
   const totals = payable.data;
+  const allowance = Number(params.data?.allowances[salespersonId] ?? 0);
+  const offerAllowance = allowance > 0 && adjustments.isSuccess && !list.some((adj) => adj.concept === 'viatico');
 
   return <Card>
     <CardHeader>
@@ -122,7 +127,10 @@ export function CommissionAdjustmentsCard({ periodId, currencyCode, editable }: 
         </div>
       </div>}
 
-      {editable && <div>
+      {editable && <div className="flex flex-wrap gap-2">
+        {offerAllowance && <Button variant="outline" size="sm" disabled={add.isPending} onClick={() => add.mutate({ periodId, concept: 'viatico', calcMode: 'amount', amount: allowance, notes: 'Viático habitual' })}>
+          <Plus className="mr-2 h-4 w-4" />Agregar viático habitual ({money(allowance)})
+        </Button>}
         <Button variant="outline" size="sm" disabled={suggest.isPending} onClick={() => suggest.mutate(periodId)}>
           <Baby className="mr-2 h-4 w-4" />Sugerir adicionales por maternidad
         </Button>

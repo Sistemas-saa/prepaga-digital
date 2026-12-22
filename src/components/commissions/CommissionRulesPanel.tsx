@@ -8,12 +8,17 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useCommissionCatalog, useCommissionRules, useDeactivateCommissionRule, useSaveCommissionRule } from '@/hooks/useCommissions';
+import { useCommissionCatalog, useCommissionRules, useCommissionTypes, useDeactivateCommissionRule, useSaveCommissionRule } from '@/hooks/useCommissions';
 import type { CommissionBase, CommissionCalcMode, CommissionGroupType, CommissionRule } from '@/types/commissions';
 import { commissionPersonName } from '@/types/commissions';
-import { SALE_TYPE_OPTIONS, saleTypeLabel } from '@/lib/saleTypes';
 
 const ALL = '__all__';
+const BASE_LABEL: Record<CommissionBase, string> = {
+  plan_price: 'Precio del plan',
+  sale_total_amount: 'Total de venta',
+  per_adherent: 'Por adherente',
+  net_of_fee_and_tax: 'Neto de gasto adm. e IVA',
+};
 const todayLocal = () => {
   const now = new Date();
   const year = now.getFullYear();
@@ -23,13 +28,14 @@ const todayLocal = () => {
 };
 const emptyRule = (): Partial<CommissionRule> => ({
   salesperson_id: null, plan_id: null, sale_type: null, group_type: null,
-  calc_mode: 'percent', percent: 0, fixed_amount: null, base: 'sale_total_amount',
+  calc_mode: 'percent', percent: 0, fixed_amount: null, base: 'net_of_fee_and_tax',
   valid_from: todayLocal(), valid_to: null, priority: 0, is_active: true,
 });
 
 export function CommissionRulesPanel({ canManage }: { canManage: boolean }) {
   const rules = useCommissionRules();
   const catalog = useCommissionCatalog();
+  const { options: typeOptions, labelOf } = useCommissionTypes();
   const save = useSaveCommissionRule();
   const deactivate = useDeactivateCommissionRule();
   const [open, setOpen] = useState(false);
@@ -65,8 +71,8 @@ export function CommissionRulesPanel({ canManage }: { canManage: boolean }) {
         <TableHeader><TableRow><TableHead>Alcance</TableHead><TableHead>Cálculo</TableHead><TableHead>Vigencia</TableHead><TableHead>Prioridad</TableHead><TableHead>Estado</TableHead>{canManage && <TableHead />}</TableRow></TableHeader>
         <TableBody>
           {(rules.data || []).map((rule) => <TableRow key={rule.id} className={!rule.is_active ? 'opacity-50' : ''}>
-            <TableCell className="min-w-52"><div className="font-medium">{rule.plan?.name || rule.group_type || 'Todos los planes'}</div><div className="text-xs text-muted-foreground">{rule.salesperson ? commissionPersonName(rule.salesperson) : 'Todos los vendedores'} · {saleTypeLabel(rule.sale_type) || 'Todo tipo de venta'}</div></TableCell>
-            <TableCell>{rule.calc_mode === 'percent' ? `${rule.percent ?? 0}%` : `${Number(rule.fixed_amount || 0).toLocaleString('es-PY')} fijo`}<div className="text-xs text-muted-foreground">Base: {rule.base}</div></TableCell>
+            <TableCell className="min-w-52"><div className="font-medium">{rule.plan?.name || rule.group_type || 'Todos los planes'}</div><div className="text-xs text-muted-foreground">{rule.salesperson ? commissionPersonName(rule.salesperson) : 'Todos los vendedores'} · {labelOf(rule.sale_type) || 'Todo tipo de venta'}</div></TableCell>
+            <TableCell>{rule.calc_mode === 'percent' ? `${rule.percent ?? 0}%` : `${Number(rule.fixed_amount || 0).toLocaleString('es-PY')} fijo`}<div className="text-xs text-muted-foreground">Base: {BASE_LABEL[rule.base] ?? rule.base}</div></TableCell>
             <TableCell>{rule.valid_from}<div className="text-xs text-muted-foreground">hasta {rule.valid_to || 'sin límite'}</div></TableCell>
             <TableCell>{rule.priority}</TableCell><TableCell>{rule.is_active ? 'Activa' : 'Inactiva'}</TableCell>
             {canManage && <TableCell className="text-right"><Button variant="ghost" size="icon" onClick={() => edit(rule)} aria-label="Editar regla"><Pencil className="h-4 w-4" /></Button>{rule.is_active && <Button variant="ghost" size="icon" onClick={() => deactivate.mutate(rule.id)} aria-label="Desactivar regla"><PowerOff className="h-4 w-4" /></Button>}</TableCell>}
@@ -86,7 +92,7 @@ export function CommissionRulesPanel({ canManage }: { canManage: boolean }) {
         <Field label="Prioridad" hint="Desempate manual: el número más alto gana. Dejalo igual en todas salvo que quieras que una regla general pise a una específica."><Input type="number" value={draft.priority ?? 0} onChange={(e) => set('priority', Number(e.target.value))} /></Field>
         <Field label="Válida desde" hint="La regla NO alcanza ventas anteriores a esta fecha. Para liquidar meses pasados, retrocedela hasta antes de la venta más vieja."><Input type="date" value={draft.valid_from || ''} onChange={(e) => set('valid_from', e.target.value)} /></Field>
         <Field label="Válida hasta" hint="Vacío = sin vencimiento."><Input type="date" value={draft.valid_to || ''} onChange={(e) => set('valid_to', e.target.value || null)} /></Field>
-        <Field label="Tipo de venta" hint="«Todo tipo de venta» hace que la regla valga para cualquiera. Elegir un tipo permite comisionar distinto una incorporación de adherente o un cambio de plan."><Select value={draft.sale_type || ALL} onValueChange={(v) => set('sale_type', v === ALL ? null : v)}><SelectTrigger><SelectValue placeholder={draft.sale_type || 'Seleccionar'} /></SelectTrigger><SelectContent><SelectItem value={ALL}>Todo tipo de venta</SelectItem>{SALE_TYPE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}{/* Reglas viejas cargadas a mano pueden tener un sale_type fuera del catalogo (un tipeo). Se lo agrega como opcion para que el trigger no quede EN BLANCO y el operador vea que hay un valor cargado, en vez de perderlo sin aviso al tocar el selector. */}{draft.sale_type && !SALE_TYPE_OPTIONS.some((o) => o.value === draft.sale_type) && <SelectItem value={draft.sale_type}>{draft.sale_type} (fuera del catalogo)</SelectItem>}</SelectContent></Select></Field>
+        <Field label="Tipo de venta" hint="«Todo tipo de venta» hace que la regla valga para cualquiera. Elegir un tipo permite comisionar distinto una incorporación de adherente o un cambio de plan."><Select value={draft.sale_type || ALL} onValueChange={(v) => set('sale_type', v === ALL ? null : v)}><SelectTrigger><SelectValue placeholder={draft.sale_type || 'Seleccionar'} /></SelectTrigger><SelectContent><SelectItem value={ALL}>Todo tipo de venta</SelectItem>{typeOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}{/* Reglas viejas cargadas a mano pueden tener un sale_type fuera del catalogo (un tipeo). Se lo agrega como opcion para que el trigger no quede EN BLANCO y el operador vea que hay un valor cargado, en vez de perderlo sin aviso al tocar el selector. */}{draft.sale_type && !typeOptions.some((o) => o.value === draft.sale_type) && <SelectItem value={draft.sale_type}>{draft.sale_type} (fuera del catalogo)</SelectItem>}</SelectContent></Select></Field>
         <div className="flex items-center gap-3 pt-7"><Switch checked={draft.is_active ?? true} onCheckedChange={(v) => set('is_active', v)} /><Label>Regla activa</Label></div>
       </div>
       <DialogFooter><Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button><Button onClick={submit} disabled={save.isPending}>Guardar</Button></DialogFooter>

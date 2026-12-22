@@ -1200,6 +1200,33 @@ contratada_signer_phone: 976122957
 > `UPDATE commission_settings SET is_enabled=false` (no borra nada). Ojo: no usar el panel
 > *Configuración* para habilitar desde cero (arranca con `LIQ-`).
 > Un ítem de liquidación (aun en borrador) bloquea borrar esa venta (`ON DELETE RESTRICT`).
+>
+> **Parámetros de vendedores cargados el 2026-12-21** (`sql/produccion-comisiones-parametros.sql`,
+> según la planilla de noviembre): Sara 50 %, Rossana 100 %, Catherin 80 %, Antonio 80 %, Jorge 20 %,
+> todos con base `net_of_fee_and_tax` = total / 1,1. El gasto administrativo va en **0** para los 4
+> `sale_type` porque `sales.total_amount` ya viene sin él (cargar 30.000 lo descontaría dos veces).
+> Simulado contra noviembre: 32 de 34 filas de venta nueva/reingreso exactas (las 2 restantes son
+> errores de la planilla). Además (`sql/produccion-comisiones-reglas-planilla.sql`): regla
+> `cambio_plan` = **50.000 fijos** (provisoria: en junio + noviembre la
+> planilla paga 50.000 en 10 de 24 cambios, 0 en 2 y más en 12, que parece ser la diferencia cuota
+> nueva − anterior ("DIF") con mínimo 50.000; SIN confirmar por el cliente, mientras tanto va como ajuste), `maternity_extra_amount = 350.000`
+> (sólo habilita la *sugerencia* del adicional en el borrador) y `report_code` de 5 planes
+> (Ambulatorio sin código). **Sin regla todavía**: PO. Los convenios al 30 % se eligen a mano en la grilla
+> desde el 2026-12-22 (tipo Convenio).
+>
+> **Hallazgos al cruzar junio con noviembre (2026-12-22, a confirmar con el cliente):** la base de la
+> bonificación es comisiones SIN cambio de plan ni PO (da exacto: Rossana nov 7.424.545, Sara nov 5.038.345);
+> CONT paga 20 % también a Sara, no sólo a Jorge; el gasto de inclusión parece ser 15.000 por persona; las
+> ventas de Rodrigo (GYM) se pagan a la vez a Sara 30 % y a él 50 % en los dos meses: no parece un error. En
+> prod nadie usa Movimientos (0 `plan_changes`, 0 `adherent_incorporations`): los cambios de plan entran como
+> `venta_nueva` y pagarían el % completo. Una venta con `contract_start_date` mal cargada anterior al corte
+> (p. ej. 2026-000408, año 2000) NO aparece nunca en la grilla "Pagó", sin aviso.
+>
+> **`PRUEBA-000001` es un borrador de EJEMPLO para la demo** (Sara, noviembre 2026, modo
+> `venta_completada`, 17 ítems = 3.749.183 + viático 500.000 = total a cobrar 4.249.183), generado el
+> 2026-12-21. **No cerrar ni pagar**: anularlo desde la pantalla antes de pasar a modo real. Ojo: en un
+> borrador `commission_periods.total_amount` vale 0 (se completa al cerrar); el front del repo muestra
+> la Σ de ítems, el publicado todavía muestra "Gs. 0" en la lista.
 
 > Estado al 2026-08-04: desplegado **únicamente** en `ykducvvcjzdpoojxlsig` (US test).
 > En BR producción las tablas **no existen**. Plan y runbook completos en
@@ -1232,6 +1259,74 @@ contratada_signer_phone: 976122957
 - **Redondeo** según `company_currency_settings.decimal_places`, default **0**
   (guaraníes enteros).
 - `rule_snapshot.source` distingue `'rule'` de `'salesperson_default'`.
+
+### Grilla "Pagó": liquidar sólo lo pagado, por inicio de contrato
+
+> **Modo ACTIVO en BR prod desde el 2026-12-22**: `accrual_event = 'inicio_contrato_pagado'`, corte
+> 2026-12-01 (cambiado desde Configuración a pedido del usuario, para probar la grilla en local). Ojo: el
+> front publicado no tiene la grilla, así que ahí una liquidación nueva sale vacía hasta marcar pagos desde
+> el front nuevo. Volver atrás: Configuración → "Venta completada".
+>
+> **BR prod: base aplicada el 2026-12-21** (simulacro "SIMULACRO OK" y después el pase real, ambos por
+> el MCP con autorización del usuario; 12/12 controles OK, foto `ctid`+`xmin` idéntica, modo de devengo
+> sin cambiar: sigue `venta_completada`). **US test: sin aplicar.** Front: en el repo (commit del 2026-12-22, sin
+> deploy a la fecha); el front publicado no ofrece el modo nuevo y sigue funcionando igual.
+
+Regla del cliente: *sólo se liquidan las ventas pagadas, en el mes de `contract_start_date`*. El
+sistema no guarda cobros, así que quien liquida los marca en una grilla. Migración
+`20261221000001_commission_payment_selection.sql`; para pegar en el SQL Editor:
+`sql/aplicar-comisiones-pago.sql` (test; idempotente, termina con controles OK/FALTA). Para BR prod:
+`sql/produccion-comisiones-pago-SIMULACRO.sql` (debe terminar en el error "SIMULACRO OK") y después
+`sql/produccion-comisiones-pago.sql` — ambos generados por `scripts/produccion/build-comisiones-pago.mjs`
+(un solo DO, `lock_timeout` 3 s, guarda `ctid`+`xmin`, aborta si `commission_preview` no es la esperada).
+Corte decidido por el cliente: **2026-12-01** (se carga en Configuración al elegir el modo).
+
+- Modo nuevo `accrual_event = 'inicio_contrato_pagado'` + `commission_settings.contract_start_from`
+  (**obligatorio** en ese modo, lo exige un CHECK). Entra: `completado`, `contract_start_date` entre
+  el corte y `p_to`, con marca en `commission_sale_payments`, no liquidada antes. Sin corte, lo no
+  pagado no volvería a aparecer nunca. El corte = primer mes liquidado desde el sistema: lo anterior
+  se pagó con la planilla y el sistema no lo sabe.
+- `commission_payment_candidates` (la grilla) y la rama nueva de `commission_preview` comparten
+  filtro; `commission_generate_period` no cambió. **Si se toca uno, tocar el otro.**
+- `commission_set_sales_paid` toma el mismo candado que la generación (`commission_settings FOR
+  UPDATE`) y rechaza desmarcar una venta ya liquidada en un período no anulado.
+- Los modos `venta_completada` / `firma_completa` devuelven exactamente las mismas filas que antes.
+- **"Ya liquidada fuera del sistema"** (`20261221000002_commission_settled_outside.sql`, **aplicada en BR
+  prod el 2026-12-21**: simulacro a–h OK, 8/8 controles OK, re-verificación de las 10 pruebas OK;
+  scripts `sql/produccion-comisiones-pago-fuera[-SIMULACRO].sql` de
+  `scripts/produccion/build-comisiones-pago-fuera.mjs`): `commission_sale_payments.outcome` =
+  `pagado` | `liquidada_fuera`. La "fuera" no entra nunca en la preview y la grilla la muestra aparte
+  para deshacerla (`commission_set_sales_settled_outside`). Caso que la motivó: 000371 y 000344 inician
+  el 01/12 pero se pagaron en la planilla de noviembre.
+
+### Parámetros: tipos de comisión, % con vigencia y avisos (2026-12-22)
+
+> **BR prod: base aplicada el 2026-12-22** (migración `20261222000001_commission_parametrization.sql`; el
+> usuario pegó en el SQL Editor `sql/produccion-comisiones-parametrizacion-SIMULACRO.sql` → "SIMULACRO OK" y
+> después `sql/produccion-comisiones-parametrizacion.sql` → 7/7 OK; las 405 ventas dan la misma comisión
+> antes y después; los genera `scripts/produccion/build-comisiones-parametrizacion.mjs`). Cargado el mismo día
+> desde la pantalla: tipo **Convenio** (`CONV`, 30 % sobre neto, gasto 0, ventas desde 2025-12-01). Sin % con
+> vigencia ni viáticos; PO y CONT sin crear (falta confirmar base y %). **Front sin publicar**: sólo se ve en local. El MCP rechaza este SQL
+> (pide una confirmación aparte): pegarlo a mano, y copiar con `Set-Clipboard`, no con `clip`, que rompe acentos.
+> **US test: sin aplicar.** Para US test: pegar `sql/aplicar-comisiones-parametrizacion.sql` en el SQL Editor (lo genera
+> `scripts/comisiones/build-aplicar-parametrizacion.mjs`; aplica también 20261221000001/2 si faltan,
+> es atómico, re-ejecutable y se niega a correr en BR prod). Ensayo local
+> (PGlite, sin tocar nada): `node scripts/comisiones/ensayo-parametrizacion.mjs`.
+
+- **`sales` no se toca nunca.** `commission_sale_types` guarda el tipo con el que se LIQUIDA una venta y
+  sólo `commission_calculate_sale` lo lee; preview, grilla y generación lo heredan de ahí. Se escribe
+  sólo por `commission_set_sales_type` (rechaza ventas ya liquidadas; NULL = tipo original).
+- `commission_types` es el catálogo (convenio, PO, CONT…). El % vive en `commission_rules` con
+  `sale_type` = código. **Un tipo propio sin regla da `type_without_rule`** y bloquea: nunca cae al %
+  del vendedor ni a una regla general.
+- `commission_salesperson_rates`: % del vendedor "desde" una **fecha de venta**. Sin filas rige
+  `default_percent`, igual que antes.
+- `commission_salespeople.monthly_allowance` sólo ofrece un botón en el borrador; no se liquida solo.
+- `commission_sale_alerts` avisa, no bloquea (fecha de inicio dudosa, inicio antes del corte, posible
+  duplicada, posible cambio de plan), incluidas las ventas que la grilla no muestra.
+- El front oculta todo esto si la base no tiene la migración (`isMissingInDb` en `useCommissions.ts`).
+  `generate-commission-pdf` tiene su propio mapa de etiquetas: falta redesplegarla para que el PDF
+  muestre el nombre de un tipo propio (hoy mostraría el código).
 
 ### Reporte de liquidación en Excel (aplicado en US test el 2026-10-08)
 

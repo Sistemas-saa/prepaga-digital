@@ -1,6 +1,7 @@
 import { AlertCircle } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { CommissionParametersPanel } from '@/components/commissions/CommissionParametersPanel';
 import { CommissionPeriodList } from '@/components/commissions/CommissionPeriodList';
 import { CommissionPreview } from '@/components/commissions/CommissionPreview';
 import { CommissionRulesPanel } from '@/components/commissions/CommissionRulesPanel';
@@ -26,7 +27,7 @@ export default function Commissions() {
       <TabsContent value="periods" className="mt-5"><CommissionPeriodList /></TabsContent>
       {canManage && <TabsContent value="preview" className="mt-5"><CommissionPreview /></TabsContent>}
       {canReadRules && <TabsContent value="rules" className="mt-5 space-y-5">{canManage && <CommissionSalespeoplePanel />}<CommissionRulesPanel canManage={canManage} /></TabsContent>}
-      {canConfigure && <TabsContent value="settings" className="mt-5"><CommissionSettingsPanel settings={settings.data} /></TabsContent>}
+      {canConfigure && <TabsContent value="settings" className="mt-5 space-y-5"><CommissionSettingsPanel settings={settings.data} /><CommissionParametersPanel /></TabsContent>}
     </Tabs>
   </div>;
 }
