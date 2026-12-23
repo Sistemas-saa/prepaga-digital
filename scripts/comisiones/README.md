@@ -20,7 +20,7 @@ Con `--origen`, el script hace tres cosas:
   excepciones y adicional por plan).
 - **Marca los valores que no siguen la regla.** Si un G Adm, un % o un Adicional
   de la planilla vieja no coincide con lo que da la regla, lo copia en la columna
-  *manual* de esa fila (P, Q o R, en naranja). Las filas dudosas llevan una nota en `Obs`.
+  *manual* de esa fila (P, Q o R, en naranja). Las filas dudosas llevan una nota en `Notas`.
 - **Valida los totales.** Recalcula en Python el TOTAL A COBRAR de cada hoja con
   las mismas fórmulas de la plantilla y lo compara con el de la planilla vieja.
   También compara fila por fila. Sale con código 1 si algo no cuadra.
@@ -33,19 +33,18 @@ también en `src/lib/commissions/exportLiquidacionXlsx.ts`. Todo en Arial.
 
 - **Arriba:** fila 1 banda negra con el título; filas 2 y 3 bandas grises con
   `VENDEDOR` (nombre en `C2`) y `PERIODO` (`C3`: fecha del día 1 del mes, formato
-  `mmmm-yy`, se ve "junio-26").
+  `mmmm yyyy`, se ve "junio 2026"). Las bandas van de `Rec Nº` a `Comision`.
 - **Secciones:** `INDIVIDUALES / FAMILIARES` y, si el vendedor vende a empresas,
   `EMPRESARIALES`, cada una con su banda gris (una hoja con una sola sección
   individual no lleva banda: el encabezado queda en la fila 4). El bloque
   (`INDIVIDUAL` / `GRUPAL`) lo da la sección: no hay columna `Bloque`.
 - **Tabla por sección** (`T_<hoja>` y `T_<hoja>_Emp`): tabla de Excel sin estilo
   (sin bandas ni flechas de filtro), para que agregar filas copie las fórmulas.
-  Columnas A–O como el original (`Rec N°`, `Fec`, `Nombre`, `Plan`, `M`, `Cto N°`,
-  `Vidas`, `Total`, `G Adm`, `Cuota`, `Cuota - IVA`, `%`, `Comision`, `Adicional`,
-  `Obs`) y, a la derecha de `Obs`, las manuales P `G Adm manual`, Q `% manual` y
+  Columnas A–O como el original (`Rec Nº`, `Fec`, `Nombre`, `Plan`, `M`, `ID`,
+  `Vidas`, `Total`, `G Adm`, `Cuota`, `Cuota - IVA`, `%`, `Comision`, `OBSERVACION`
+  para los montos adicionales, `Notas`) y, a la derecha de `Notas`, las manuales P `G Adm manual`, Q `% manual` y
   R `Adicional manual`. La fila de totales de la tabla es el subtotal gris.
-- **Pie:** fila en blanco, franja negra (con dos secciones lleva los totales
-  combinados) y debajo, etiqueta en K y monto en M: `Viatico`, `RECUPERO`,
+- **Pie:** franja negra `TOTALES` pegada al subtotal y debajo, etiqueta en K y monto en M: `Viatico`, `RECUPERO`,
   `Bonificacion` (% en L con lista 8/12/15 %, base en O), `OTROS` (o la etiqueta
   importada, ej. `AJUSTE VALE`), `ADICIONAL`, `Descuentos` y `TOTAL A COBRAR`.
   Más abajo, `RECUPERO CUOTAS` (si hay) y `DESCUENTOS <MES>`.

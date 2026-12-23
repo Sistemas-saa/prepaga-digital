@@ -1,6 +1,7 @@
 import type { Alignment, Borders, Cell, Fill, Font, Workbook, Worksheet } from 'exceljs';
 import type {
   CommissionAdjustment,
+  CommissionAdminFee,
   CommissionAgreement,
   CommissionBonusTier,
   CommissionExportRow,
@@ -8,7 +9,7 @@ import type {
   CommissionPlanChangeTier,
   CommissionReportOptions,
 } from '@/types/commissions';
-import { saleTypeReportCode } from '@/lib/saleTypes';
+import { saleTypeLabel, saleTypeReportCode } from '@/lib/saleTypes';
 
 /**
  * Exporta una o varias liquidaciones con el diseño de la planilla original
@@ -28,8 +29,9 @@ import { saleTypeReportCode } from '@/lib/saleTypes';
  * hojas para contrastarlos con la columna Total.
  *
  * Todo lo que en la planilla original era fórmula acá también lo es: Cuota,
- * Cuota - IVA, Comision, subtotales, viático, bonificación, pie y Resumen. El IVA,
- * el tramo del viático y los tramos de bonificación se leen de la hoja Parametros.
+ * Cuota - IVA, Comision, subtotales, viático, bonificación, pie y Resumen. El IVA, el %
+ * de cada vendedor, el gasto administrativo, los convenios, los tramos de cambio de plan,
+ * del viático y de la bonificación se leen de la hoja Parametros.
  *
  * Lo liquidado es un dato contable inmutable: una celda lleva fórmula SÓLO si da
  * exactamente lo liquidado. Si no (cambió un parámetro después, o es un monto
@@ -39,13 +41,14 @@ import { saleTypeReportCode } from '@/lib/saleTypes';
 
 const FMT_GS = '#,##0';
 const FMT_DATE = 'dd/mm/yyyy';
-const FMT_MONTH = 'mmmm\\-yy'; // "junio-26", como la planilla original
 const FMT_BASE = '"base "#,##0'; // base de la bonificación: sigue siendo un número para la fórmula del pie
 
 const ARGB = {
   black: 'FF000000',
   gray: 'FFC0C0C0',
   green: 'FF92D050',
+  orange: 'FFFFC000',
+  red: 'FFFF0000',
   totalGreen: 'FF99CC00',
   white: 'FFFFFFFF',
   alert: 'FFFFB3B3',
@@ -58,28 +61,30 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
   'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 type Col = 'rec' | 'fec' | 'nombre' | 'plan' | 'm' | 'cto' | 'vidas' | 'total' | 'gadm' | 'cuota'
-  | 'cuotaIva' | 'pct' | 'comision' | 'adicional' | 'obs' | 'suma';
+  | 'cuotaIva' | 'pct' | 'comision' | 'adicional' | 'obs' | 'dif' | 'suma';
 
 const COLUMNS: Array<{ key: Col; header: string; width: number; numFmt?: string; align?: Alignment['horizontal'] }> = [
-  { key: 'rec', header: 'Rec N°', width: 8 },
+  { key: 'rec', header: 'Rec Nº', width: 9 },
   { key: 'fec', header: 'Fec', width: 10, numFmt: FMT_DATE, align: 'center' },
-  { key: 'nombre', header: 'Nombre', width: 30 },
-  { key: 'plan', header: 'Plan', width: 6, align: 'center' },
-  { key: 'm', header: 'M', width: 8, align: 'center' },
-  { key: 'cto', header: 'ID', width: 12, align: 'center' },
+  { key: 'nombre', header: 'Nombre', width: 34 },
+  { key: 'plan', header: 'Plan', width: 8, align: 'center' },
+  { key: 'm', header: 'M', width: 7, align: 'center' },
+  { key: 'cto', header: 'ID', width: 11, align: 'center' },
   { key: 'vidas', header: 'Vidas', width: 6, numFmt: '0', align: 'center' },
   { key: 'total', header: 'Total', width: 11, numFmt: FMT_GS },
-  { key: 'gadm', header: 'G Adm', width: 9, numFmt: FMT_GS },
+  { key: 'gadm', header: 'G Adm', width: 8, numFmt: FMT_GS },
   { key: 'cuota', header: 'Cuota', width: 11, numFmt: FMT_GS },
-  { key: 'cuotaIva', header: 'Cuota - IVA', width: 12, numFmt: FMT_GS },
-  { key: 'pct', header: '%', width: 7 },
-  { key: 'comision', header: 'Comision', width: 12, numFmt: FMT_GS },
-  { key: 'adicional', header: 'Adicional', width: 10, numFmt: FMT_GS },
-  { key: 'obs', header: 'Obs', width: 30 },
-  // 1 = la comisión suma para viático y bonificación. Queda fuera de las bandas.
+  { key: 'cuotaIva', header: 'Cuota - IVA', width: 17, numFmt: FMT_GS },
+  { key: 'pct', header: '%', width: 8 },
+  { key: 'comision', header: 'Comision', width: 11, numFmt: FMT_GS },
+  // Los montos adicionales (Plan Materno) van bajo OBSERVACION, como en la planilla.
+  { key: 'adicional', header: 'OBSERVACION', width: 14, numFmt: FMT_GS },
+  { key: 'obs', header: 'Notas', width: 32 },
+  // Cambio de plan: cuota nueva − anterior. Oculta si ninguna fila la tiene.
+  { key: 'dif', header: 'Dif. de cuota', width: 12, numFmt: FMT_GS },
+  // 1 = la comisión suma para viático y bonificación. Oculta: sólo la leen las fórmulas del pie.
   { key: 'suma', header: 'Suma viát./bonif.', width: 15, numFmt: '0', align: 'center' },
 ];
-const LAST_COL = COLUMNS.length - 1;
 const colIndex = (key: Col) => COLUMNS.findIndex((c) => c.key === key) + 1;
 const letter = (index: number): string => {
   let n = index;
@@ -92,11 +97,15 @@ const letter = (index: number): string => {
   return out;
 };
 const L = (key: Col) => letter(colIndex(key));
+/** Al imprimir: nombre de la hoja arriba y número de página abajo, como la planilla. */
+const PRINT_HEADER = { oddHeader: '&C&A', oddFooter: '&CPágina &P' };
+/** Las bandas negra y grises van de Rec Nº a Comision. */
+const BAND_COL = colIndex('comision');
 
 /** Columnas que suma el subtotal de cada sección (y la franja negra cuando hay dos). */
 const SUM_COLS: Col[] = ['vidas', 'total', 'gadm', 'cuota', 'cuotaIva', 'comision'];
 /** Fuera del recuadro de la tabla. */
-const NO_BORDER = new Set<Col>(['obs', 'suma']);
+const NO_BORDER = new Set<Col>(['obs', 'dif', 'suma']);
 /** Celdas del pie: etiqueta, % de la bonificación, valor y base de la bonificación. */
 const PIE = { label: 'cuotaIva', pct: 'pct', value: 'comision', base: 'obs' } as const;
 
@@ -144,6 +153,9 @@ function fullMonthOf(start: string, end: string): { year: number; month: number 
   return de === lastDay ? { year: ys, month: ms } : null;
 }
 
+const monthLabel = ({ year, month }: { year: number; month: number }) =>
+  `${MESES[month - 1].charAt(0).toUpperCase()}${MESES[month - 1].slice(1)} ${year}`;
+
 const monthName = (start: string): string => {
   const month = Number(start.slice(5, 7));
   return month >= 1 && month <= 12 ? MESES[month - 1] : '';
@@ -186,8 +198,8 @@ function put(cell: Cell, value: Value | FormulaValue | undefined, style: CellSty
   return cell;
 }
 
-/** Pinta la fila entera (A..O) de un color, con borde, como las bandas de la planilla original. */
-function band(ws: Worksheet, row: number, argb: string, font: Partial<Font>, lastCol = LAST_COL) {
+/** Pinta la fila (Rec Nº a Comision) de un color, con borde, como las bandas de la planilla original. */
+function band(ws: Worksheet, row: number, argb: string, font: Partial<Font>, lastCol = BAND_COL) {
   for (let c = 1; c <= lastCol; c += 1) put(ws.getCell(row, c), undefined, { fill: solid(argb), font, border: true });
 }
 
@@ -289,6 +301,12 @@ interface SheetRow {
   divisor: number | null;
   /** La comisión de la fila sale de Cuota - IVA × %. */
   percentRow: boolean;
+  /** La comisión sale de los tramos de cambio de plan. */
+  differenceRow: boolean;
+  saleType: string;
+  agreementCode: string | null;
+  /** Fecha con la que rige el gasto administrativo. */
+  saleDate: string;
 }
 
 /** Plan Materno y similares: el importe se muestra en Adicional, no en Comision. */
@@ -299,6 +317,7 @@ function buildRows(
   adicionalByItem: Map<string, number>,
   typeCodes: Record<string, string>,
   options: CommissionReportOptions,
+  periodStart: string,
 ): SheetRow[] {
   return rows.map((r) => {
     const net = r.base_type === 'net_of_fee_and_tax';
@@ -316,14 +335,18 @@ function buildRows(
     if (r.notes) obs.push(r.notes);
     if (r.contract_number && options.id_source !== 'contrato') obs.push(`Cto ${r.contract_number}`);
     if (!net && percentRow && r.base_type) obs.push(`Base ${BASE_LABEL[r.base_type] ?? r.base_type}: ${money(toNumber(r.base_amount))}`);
-    if (r.calc_mode === 'difference' && r.difference != null) obs.push(`Diferencia de cuota: ${money(toNumber(r.difference))}`);
     return {
       group: r.group_type === 'GRUPAL' ? 'GRUPAL' : 'INDIVIDUAL',
       divisor,
       percentRow: percentRow && net && !asExtra(r),
+      differenceRow: r.calc_mode === 'difference' && r.difference != null && !asExtra(r),
+      saleType: r.sale_type || 'venta_nueva',
+      agreementCode: r.agreement_code ?? null,
+      saleDate: r.sale_date.slice(0, 10),
       values: {
         rec: r.payment_method ?? null,
-        fec: parseDateOnly(options.date_source === 'venta' ? r.sale_date : r.start_date ?? r.sale_date),
+        fec: parseDateOnly(options.date_source === 'venta' ? r.sale_date
+          : options.date_source === 'inicio' ? r.start_date ?? r.sale_date : periodStart),
         nombre: r.client_name,
         plan: r.agreement_code || r.report_code || r.plan_name,
         m: r.type_code || saleTypeReportCode(r.sale_type) || typeCodes[r.sale_type ?? ''] || null,
@@ -337,6 +360,7 @@ function buildRows(
         comision: asExtra(r) ? 0 : amount,
         adicional: adicional || null,
         obs: obs.join(' | ') || null,
+        dif: orNull(r.difference),
         suma: (r.counts_for_extras ?? (r.sale_type ?? 'venta_nueva') !== 'cambio_plan') && !asExtra(r) ? 1 : 0,
       },
     };
@@ -393,40 +417,64 @@ const bonifKeyOf = (b: Bonificacion): BonifKey => (b.percent == null ? 'fijo' : 
 function writeHeader(ws: Worksheet, row: number, options: CommissionReportOptions) {
   COLUMNS.forEach((c, j) => {
     put(ws.getCell(row, j + 1), c.key === 'cto' ? options.id_header?.trim() || c.header : c.header, {
-      font: arial(c.key === 'suma' ? 8 : 11, { bold: true }),
+      font: arial(8, { bold: true }),
       align: { horizontal: c.align ?? 'left', vertical: 'middle' },
       border: !NO_BORDER.has(c.key),
     });
   });
 }
 
-/** Cuota, Cuota - IVA y Comision como fórmulas, igual que la planilla. */
-function rowFormulas(row: number, data: SheetRow, params: ParamRefs): Partial<Record<Col, FormulaValue | number>> {
-  const { total, cuota, cuotaIva, pct, comision } = data.values;
-  if (typeof total !== 'number' || typeof cuota !== 'number') return {};
-  const out: Partial<Record<Col, FormulaValue | number>> = {
-    cuota: formula(`${L('total')}${row}-${L('gadm')}${row}`, cuota),
-  };
+/** Como la planilla: G Adm, Cuota, Cuota - IVA, % y Comision son fórmulas que leen la hoja Parametros. */
+function rowFormulas(row: number, data: SheetRow, params: ParamRefs, salespersonId: string): Partial<Record<Col, FormulaValue | number>> {
+  const { total, cuota, cuotaIva, pct, comision, gadm, vidas, dif } = data.values;
+  const out: Partial<Record<Col, FormulaValue | number>> = {};
+  if (data.differenceRow && typeof dif === 'number' && params.changeTiers) {
+    const { minRange, payRange, rows } = params.changeTiers;
+    const cell = `${L('dif')}${row}`;
+    const pay = `LOOKUP(${cell},${minRange},${payRange})`;
+    const tier = [...rows].reverse().find((t) => t.min <= dif);
+    // "la diferencia" es un texto en Parametros: ahí se paga la diferencia.
+    out.comision = formulaOr(
+      `IF(${cell}<MIN(${minRange}),0,ROUND(IF(ISNUMBER(${pay}),${pay},${cell}),0))`,
+      tier ? roundGs(tier.amount ?? dif) : 0, toNumber(comision),
+    );
+  }
+  if (typeof total !== 'number' || typeof cuota !== 'number') return out;
+  out.cuota = formula(`${L('total')}${row}-${L('gadm')}${row}`, cuota);
+  if (typeof gadm === 'number') {
+    const fee = params.feeOf(data);
+    if (fee) {
+      out.gadm = formulaOr(
+        fee.perPerson ? `${fee.cell}*${L('vidas')}${row}` : fee.cell,
+        fee.perPerson ? fee.value * toNumber(vidas) : fee.value, gadm,
+      );
+    }
+  }
   if (typeof cuotaIva !== 'number' || !data.divisor) return out;
   // El divisor de la hoja Parametros es el de hoy: si la fila se liquidó con otro, va el suyo.
   const divisor = params.divisor.value === data.divisor ? params.divisor.cell : String(data.divisor);
   out.cuotaIva = formula(`${L('cuota')}${row}/${divisor}`, cuotaIva);
   if (data.percentRow && typeof pct === 'number') {
+    const source = params.percentOf(data, salespersonId);
+    if (source) out.pct = formulaOr(source.cell, source.value, pct);
     out.comision = formulaOr(`ROUND(${L('cuotaIva')}${row}*${L('pct')}${row},0)`, roundGs(cuotaIva * pct), toNumber(comision));
   }
   return out;
 }
 
-function writeDataRow(ws: Worksheet, row: number, data: SheetRow | null, params: ParamRefs) {
-  const formulas = data ? rowFormulas(row, data, params) : {};
+function writeDataRow(ws: Worksheet, row: number, data: SheetRow | null, params: ParamRefs, salespersonId: string) {
+  const formulas = data ? rowFormulas(row, data, params, salespersonId) : {};
   COLUMNS.forEach((c, j) => {
     const value = data ? data.values[c.key] : null;
     const numFmt = c.key === 'pct' && typeof value === 'number' ? pctFormat(value) : c.numFmt;
     put(ws.getCell(row, j + 1), formulas[c.key] ?? value, {
       font: arial(8),
       numFmt,
-      align: c.key === 'obs' ? { wrapText: true, vertical: 'bottom' } : c.align ? { horizontal: c.align } : undefined,
-      fill: data && c.key === 'cto' ? solid(ARGB.green) : undefined,
+      // Nombre y plan largos se achican para entrar en la celda en vez de cortarse.
+      align: c.key === 'obs' ? { wrapText: true, vertical: 'bottom' }
+        : c.key === 'nombre' || c.key === 'plan' ? { horizontal: c.align, shrinkToFit: true }
+          : c.align ? { horizontal: c.align } : undefined,
+      fill: data && c.key === 'cto' ? solid(ARGB.orange) : undefined,
       border: !NO_BORDER.has(c.key),
     });
   });
@@ -444,24 +492,28 @@ function buildPeriodSheet(
   const ws = wb.addWorksheet(sheetName);
   COLUMNS.forEach((c, j) => { ws.getColumn(j + 1).width = c.width; });
 
+  ws.views = [{ zoomScale: 120 }];
+  ws.getColumn(colIndex('suma')).hidden = true;
+  const withDifference = rows.some((x) => x.values.dif != null);
+  ws.getColumn(colIndex('dif')).hidden = !withDifference;
+
   // --- Bandas de arriba ----------------------------------------------------
-  band(ws, 1, ARGB.black, WHITE_BOLD(10));
-  ws.getCell(1, 1).value = options.title?.trim() || SHEET_TITLE;
-  band(ws, 2, ARGB.gray, arial(11));
-  band(ws, 3, ARGB.gray, arial(11));
-  put(ws.getCell('A2'), 'VENDEDOR', { font: arial(10, { bold: true }) });
-  put(ws.getCell(2, colIndex('nombre')), period.salesperson_name, { font: arial(11, { bold: true }) });
-  put(ws.getCell('A3'), 'PERIODO', { font: arial(10, { bold: true }) });
+  band(ws, 1, ARGB.black, WHITE_BOLD(8));
+  ws.mergeCells(1, 1, 1, BAND_COL);
+  put(ws.getCell(1, 1), options.title?.trim() || SHEET_TITLE, { align: { horizontal: 'center' } });
+  band(ws, 2, ARGB.gray, arial(8));
+  band(ws, 3, ARGB.gray, arial(8));
+  put(ws.getCell('A2'), 'VENDEDOR', { font: arial(8, { bold: true }) });
+  put(ws.getCell(2, colIndex('nombre')), period.salesperson_name, { font: arial(8, { italic: true }) });
+  put(ws.getCell('A3'), 'PERIODO', { font: arial(8, { bold: true }) });
   const month = fullMonthOf(period.period_start, period.period_end);
   put(
     ws.getCell(3, colIndex('nombre')),
-    month
-      ? new Date(Date.UTC(month.year, month.month - 1, 1))
-      : `${formatDateOnlyEs(period.period_start)} – ${formatDateOnlyEs(period.period_end)}`,
-    { font: arial(11, { italic: true }), numFmt: month ? FMT_MONTH : undefined, align: { horizontal: 'left' } },
+    month ? monthLabel(month) : `${formatDateOnlyEs(period.period_start)} – ${formatDateOnlyEs(period.period_end)}`,
+    { font: arial(8, { italic: true }), align: { horizontal: 'left' } },
   );
-  put(ws.getCell(3, colIndex(PIE.label)), 'Liquidación', { font: arial(10, { bold: true }) });
-  put(ws.getCell(3, colIndex(PIE.value)), period.liquidation_number, { font: arial(10) });
+  put(ws.getCell(3, colIndex(PIE.label)), 'Liquidación', { font: arial(8, { bold: true }) });
+  put(ws.getCell(3, colIndex(PIE.value)), period.liquidation_number, { font: arial(8), align: { shrinkToFit: true } });
 
   // --- Secciones: individuales y empresariales -------------------------------
   const individual = rows.filter((r) => r.group === 'INDIVIDUAL');
@@ -476,26 +528,26 @@ function buildPeriodSheet(
   const subtotalRows: number[] = [];
   for (const section of sections) {
     if (banded) {
-      band(ws, r, ARGB.gray, arial(11));
-      put(ws.getCell(r, colIndex('fec')), section.label, { font: arial(10, { bold: true }) });
+      band(ws, r, ARGB.gray, arial(8));
+      put(ws.getCell(r, 1), section.label, { font: arial(8, { bold: true }) });
       r += 1;
     }
     writeHeader(ws, r, options);
     r += 1;
     const first = r;
     for (const data of section.rows.length ? section.rows : [null]) {
-      writeDataRow(ws, r, data, params);
+      writeDataRow(ws, r, data, params, period.salesperson_id);
       r += 1;
     }
     const last = r - 1;
     ranges.push([first, last]);
     for (let c = colIndex('vidas'); c <= colIndex('comision'); c += 1) {
-      put(ws.getCell(r, c), undefined, { fill: solid(ARGB.gray), font: arial(11), border: true });
+      put(ws.getCell(r, c), undefined, { fill: solid(ARGB.gray), font: arial(8), border: true });
     }
     for (const key of SUM_COLS) {
       const def = COLUMNS[colIndex(key) - 1];
       put(ws.getCell(r, colIndex(key)), formula(`SUM(${L(key)}${first}:${L(key)}${last})`, sumOf(section.rows, key)), {
-        font: arial(11, { bold: key === 'cuotaIva' || key === 'comision' }),
+        font: arial(8, { bold: key === 'cuotaIva' || key === 'comision' }),
         numFmt: key === 'vidas' ? FMT_GS : def.numFmt,
         align: def.align ? { horizontal: def.align } : undefined,
       });
@@ -504,20 +556,17 @@ function buildPeriodSheet(
     r += 1;
   }
 
-  r += 1; // fila en blanco antes de la franja negra
   const blackRow = r;
-  band(ws, blackRow, ARGB.black, WHITE_BOLD(11));
-  let totalsRow = subtotalRows[0];
-  if (subtotalRows.length > 1) {
-    for (const key of SUM_COLS) {
-      const def = COLUMNS[colIndex(key) - 1];
-      put(ws.getCell(blackRow, colIndex(key)), formula(
-        subtotalRows.map((s) => `${L(key)}${s}`).join('+'),
-        sumOf(rows, key),
-      ), { numFmt: key === 'vidas' ? FMT_GS : def.numFmt, align: def.align ? { horizontal: def.align } : undefined });
-    }
-    totalsRow = blackRow;
+  band(ws, blackRow, ARGB.black, WHITE_BOLD(8));
+  ws.getCell(blackRow, 1).value = 'TOTALES';
+  for (const key of SUM_COLS) {
+    const def = COLUMNS[colIndex(key) - 1];
+    put(ws.getCell(blackRow, colIndex(key)), formula(
+      subtotalRows.map((s) => `${L(key)}${s}`).join('+'),
+      sumOf(rows, key),
+    ), { numFmt: key === 'vidas' ? FMT_GS : def.numFmt, align: def.align ? { horizontal: def.align } : undefined });
   }
+  const totalsRow = blackRow;
 
   // --- Pie: etiqueta en Cuota - IVA, valor en Comision ---------------------
   r = blackRow + 1;
@@ -529,7 +578,7 @@ function buildPeriodSheet(
       pctCell.value = opts.percent / 100;
       pctCell.numFmt = pctFormat(opts.percent / 100);
     }
-    put(ws.getCell(row, colIndex(PIE.value)), value, { font: arial(9), numFmt: FMT_GS, border: true });
+    put(ws.getCell(row, colIndex(PIE.value)), value, { font: arial(8), numFmt: FMT_GS, border: true });
     if (opts.base != null) {
       put(ws.getCell(row, colIndex(PIE.base)), opts.base, { font: arial(8), numFmt: FMT_BASE, align: { horizontal: 'left' } });
     }
@@ -587,6 +636,7 @@ function buildPeriodSheet(
   otros.push(ref(adicionalRow, adicional));
   const descuentos = adj.descuentos.reduce((acc, d) => acc + d.amount, 0);
   const descuentosRow = pieLine('Descuentos', descuentos || null);
+  ws.getCell(at(descuentosRow)).font = arial(8, { color: { argb: ARGB.red } });
 
   const comision = sumOf(rows, 'comision');
   const total = comision + adj.viatico
@@ -599,7 +649,7 @@ function buildPeriodSheet(
   for (const key of [PIE.label, PIE.pct, PIE.value] as const) {
     const cell = ws.getCell(totalRow, colIndex(key));
     cell.fill = solid(ARGB.gray);
-    cell.font = arial(9, { bold: true });
+    cell.font = arial(key === PIE.value ? 9 : 8, { bold: true });
   }
 
   // Control: si alguien edita el Excel y el total cambia, se pinta.
@@ -640,8 +690,9 @@ function buildPeriodSheet(
   // Hasta la última línea del detalle: si sobran filas, Excel imprime una hoja en blanco.
   ws.pageSetup = {
     orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0,
-    printArea: `A1:${letter(LAST_COL)}${r - 1}`,
+    printArea: `A1:${L(withDifference ? 'dif' : 'obs')}${r - 1}`,
   };
+  ws.headerFooter = PRINT_HEADER;
   return {
     vidas: { cell: `${L('vidas')}${totalsRow}`, value: sumOf(rows, 'vidas') },
     ventas: { cell: `${L('total')}${totalsRow}`, value: sumOf(rows, 'total') },
@@ -658,10 +709,19 @@ function buildPeriodSheet(
 // Parametros
 // ---------------------------------------------------------------------------
 
+interface ParamCell {
+  cell: string;
+  value: number;
+}
+
 interface ParamRefs {
   divisor: { cell: string; value: number };
   step: { cell: string; value: number };
   tiers: Map<string, { minRange: string; pctRange: string; rows: Array<{ min: number; percent: number }> }>;
+  changeTiers: { minRange: string; payRange: string; rows: Array<{ min: number; amount: number | null }> } | null;
+  /** Celda con el % de la fila: el del convenio o el del vendedor para ese tipo. */
+  percentOf: (row: SheetRow, salespersonId: string) => ParamCell | null;
+  feeOf: (row: SheetRow) => (ParamCell & { perPerson: boolean }) | null;
 }
 
 /** Parámetros vigentes al exportar. Las fórmulas de las hojas apuntan acá. */
@@ -671,12 +731,33 @@ export interface ReportParameters {
   bonusTiers: CommissionBonusTier[];
   agreements: CommissionAgreement[];
   changeTiers: CommissionPlanChangeTier[];
+  adminFees: CommissionAdminFee[];
 }
-const DEFAULT_PARAMETERS: ReportParameters = { taxDivisor: 1.1, allowanceStep: 1_000_000, bonusTiers: [], agreements: [], changeTiers: [] };
+const DEFAULT_PARAMETERS: ReportParameters = { taxDivisor: 1.1, allowanceStep: 1_000_000, bonusTiers: [], agreements: [], changeTiers: [], adminFees: [] };
 
-function buildParamsSheet(wb: Workbook, periods: CommissionPeriod[], parameters: ReportParameters): ParamRefs {
+/** El gasto vigente para la fecha de la fila: el de `valid_from` más nuevo, como en la base. */
+const adminFeeFor = (fees: CommissionAdminFee[], row: SheetRow) => fees
+  .filter((f) => f.is_active && f.sale_type === row.saleType && f.valid_from.slice(0, 10) <= row.saleDate
+    && (!f.valid_to || f.valid_to.slice(0, 10) >= row.saleDate))
+  .sort((a, b) => b.valid_from.localeCompare(a.valid_from))[0];
+
+/** El % que más se repite; ante empate, el primero. */
+function mostCommon(values: number[]): number {
+  const count = new Map<number, number>();
+  for (const v of values) count.set(v, (count.get(v) ?? 0) + 1);
+  return [...count].reduce((best, x) => (x[1] > best[1] ? x : best))[0];
+}
+
+function buildParamsSheet(
+  wb: Workbook,
+  sheets: Array<{ period: CommissionPeriod; rows: SheetRow[] }>,
+  parameters: ReportParameters,
+  typeCodes: Record<string, string>,
+): ParamRefs {
+  const periods = sheets.map((s) => s.period);
+  const typeName = (code: string) => (saleTypeReportCode(code) ? saleTypeLabel(code) : typeCodes[code] ?? code);
   const ws = wb.addWorksheet(PARAMS_SHEET);
-  [30, 18, 18, 14].forEach((width, i) => { ws.getColumn(i + 1).width = width; });
+  [32, 26, 18, 14].forEach((width, i) => { ws.getColumn(i + 1).width = width; });
   let r = 1;
   const abs = (col: number, row: number) => `${PARAMS_SHEET}!$${letter(col)}$${row}`;
   const title = (text: string) => { band(ws, r, ARGB.black, WHITE_BOLD(10), 4); ws.getCell(r, 1).value = text; r += 1; };
@@ -693,6 +774,54 @@ function buildParamsSheet(wb: Workbook, periods: CommissionPeriod[], parameters:
   const divisorRow = line(['Divisor de IVA', parameters.taxDivisor], [undefined, '0.00##']);
   const stepRow = line(['Viático: tramo completo de', parameters.allowanceStep], [undefined, FMT_GS]);
   r += 1;
+
+  // --- Convenios -----------------------------------------------------------
+  const agreementCells = new Map<string, { percent: ParamCell; fee: ParamCell }>();
+  const agreements = parameters.agreements.filter((a) => a.is_active);
+  const agreementPercent = new Map(agreements.map((a) => [a.code, toNumber(a.percent) / 100]));
+
+  // --- % por vendedor y tipo -------------------------------------------------
+  // Se arma con lo liquidado: si una fila tiene un % propio, conserva el suyo.
+  const byPersonType = new Map<string, { name: string; saleType: string; values: number[] }>();
+  for (const { period, rows } of sheets) {
+    for (const row of rows) {
+      const pct = row.values.pct;
+      if (!row.percentRow || typeof pct !== 'number') continue;
+      if (row.agreementCode && agreementPercent.get(row.agreementCode) === pct) continue;
+      const key = `${period.salesperson_id}|${row.saleType}`;
+      const entry = byPersonType.get(key) ?? { name: period.salesperson_name, saleType: row.saleType, values: [] };
+      entry.values.push(pct);
+      byPersonType.set(key, entry);
+    }
+  }
+  const percentCells = new Map<string, ParamCell>();
+  if (byPersonType.size) {
+    title('PORCENTAJE POR VENDEDOR');
+    head('Vendedor', 'Tipo', '%');
+    for (const [key, entry] of byPersonType) {
+      const value = mostCommon(entry.values);
+      const row = line([entry.name, typeName(entry.saleType), value], [undefined, undefined, pctFormat(value)]);
+      percentCells.set(key, { cell: abs(3, row), value });
+    }
+    r += 1;
+  }
+
+  // --- Gasto administrativo ----------------------------------------------------
+  const feeCells = new Map<string, ParamCell & { perPerson: boolean }>();
+  const usedFees = parameters.adminFees.filter((fee) => toNumber(fee.amount) > 0
+    && sheets.some(({ rows }) => rows.some((row) => !row.agreementCode && adminFeeFor(parameters.adminFees, row)?.id === fee.id)));
+  if (usedFees.length) {
+    title('GASTO ADMINISTRATIVO');
+    head('Tipo', 'Se cobra', 'Monto', 'Desde');
+    for (const fee of usedFees) {
+      const row = line(
+        [typeName(fee.sale_type), fee.per_person ? 'por persona' : 'por venta', toNumber(fee.amount), parseDateOnly(fee.valid_from)],
+        [undefined, undefined, FMT_GS, FMT_DATE],
+      );
+      feeCells.set(fee.id, { cell: abs(3, row), value: toNumber(fee.amount), perPerson: Boolean(fee.per_person) });
+    }
+    r += 1;
+  }
 
   const tiers: ParamRefs['tiers'] = new Map();
   const people = new Map(periods.map((p) => [p.salesperson_id, p.salesperson_name]));
@@ -714,24 +843,45 @@ function buildParamsSheet(wb: Workbook, periods: CommissionPeriod[], parameters:
     }
     r += 1;
   }
+  let changeTiers: ParamRefs['changeTiers'] = null;
   if (parameters.changeTiers.length) {
     title('CAMBIO DE PLAN (según la diferencia de cuota)');
     head('Diferencia desde', 'Paga');
-    for (const t of [...parameters.changeTiers].sort((a, b) => toNumber(a.min_difference) - toNumber(b.min_difference))) {
-      line([toNumber(t.min_difference), t.amount == null ? 'la diferencia' : toNumber(t.amount)], [FMT_GS, FMT_GS]);
-    }
+    const own = parameters.changeTiers
+      .map((t) => ({ min: toNumber(t.min_difference), amount: t.amount == null ? null : toNumber(t.amount) }))
+      .sort((a, b) => a.min - b.min);
+    const first = r;
+    for (const t of own) line([t.min, t.amount ?? 'la diferencia'], [FMT_GS, FMT_GS]);
+    changeTiers = { minRange: `${abs(1, first)}:$A$${r - 1}`, payRange: `${abs(2, first)}:$B$${r - 1}`, rows: own };
     r += 1;
   }
-  const agreements = parameters.agreements.filter((a) => a.is_active);
   if (agreements.length) {
     title('CONVENIOS');
     head('Empresa', 'Código', '%', 'G Adm');
-    for (const a of agreements) line([a.name, a.code, toNumber(a.percent) / 100, toNumber(a.admin_fee)], [undefined, undefined, pctFormat(toNumber(a.percent) / 100), FMT_GS]);
+    for (const a of agreements) {
+      const percent = toNumber(a.percent) / 100;
+      const row = line([a.name, a.code, percent, toNumber(a.admin_fee)], [undefined, undefined, pctFormat(percent), FMT_GS]);
+      agreementCells.set(a.code, { percent: { cell: abs(3, row), value: percent }, fee: { cell: abs(4, row), value: toNumber(a.admin_fee) } });
+    }
   }
   return {
     divisor: { cell: abs(2, divisorRow), value: parameters.taxDivisor },
     step: { cell: abs(2, stepRow), value: parameters.allowanceStep },
     tiers,
+    changeTiers,
+    percentOf: (row, salespersonId) => {
+      const agreement = row.agreementCode ? agreementCells.get(row.agreementCode)?.percent : undefined;
+      if (agreement && agreement.value === row.values.pct) return agreement;
+      return percentCells.get(`${salespersonId}|${row.saleType}`) ?? null;
+    },
+    feeOf: (row) => {
+      if (row.agreementCode) {
+        const fee = agreementCells.get(row.agreementCode)?.fee;
+        return fee ? { ...fee, perPerson: false } : null;
+      }
+      const fee = adminFeeFor(parameters.adminFees, row);
+      return (fee && feeCells.get(fee.id)) ?? null;
+    },
   };
 }
 
@@ -873,10 +1023,7 @@ function resumenPeriodLabel(periods: CommissionPeriod[]): string {
   const start = periods.map((p) => p.period_start).sort()[0];
   const end = periods.map((p) => p.period_end).sort()[periods.length - 1];
   const month = fullMonthOf(start, end);
-  if (month) {
-    const name = MESES[month.month - 1];
-    return `PERIODO ${name.charAt(0).toUpperCase()}${name.slice(1)} ${month.year}`;
-  }
+  if (month) return `PERIODO ${monthLabel(month)}`;
   return `PERIODO ${formatDateOnlyEs(start)} – ${formatDateOnlyEs(end)}`;
 }
 
@@ -898,17 +1045,24 @@ export async function buildLiquidacionWorkbook({
   wb.creator = 'SAMAP Prepaga Digital';
   wb.created = new Date();
 
-  const names = uniqueSheetNames(periods);
-  const params = buildParamsSheet(wb, periods, parameters);
-  const entries = periods.map((period, index) => {
+  // En el orden en que se generaron, como las hojas de la planilla.
+  const ordered = [...periods].sort((a, b) => a.period_start.localeCompare(b.period_start)
+    || (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.liquidation_number.localeCompare(b.liquidation_number));
+  const names = uniqueSheetNames(ordered);
+  const sheets = ordered.map((period) => {
     const periodRows = rows.filter((r) => r.period_id === period.id);
     const adj = summarizeAdjustments(
       adjustments.filter((a) => a.period_id === period.id),
       new Set(periodRows.map((r) => r.item_id)),
     );
-    const summary = buildPeriodSheet(wb, names[index], period, buildRows(periodRows, adj.adicionalByItem, typeCodes, options), adj, params, options);
-    return { vendedor: period.salesperson_name, sheet: names[index], summary };
+    return { period, adj, rows: buildRows(periodRows, adj.adicionalByItem, typeCodes, options, period.period_start) };
   });
+  const params = buildParamsSheet(wb, sheets, parameters, typeCodes);
+  const entries = sheets.map(({ period, adj, rows: sheetRows }, index) => ({
+    vendedor: period.salesperson_name,
+    sheet: names[index],
+    summary: buildPeriodSheet(wb, names[index], period, sheetRows, adj, params, options),
+  }));
 
   if (!options.hide_summary) buildResumenSheet(wb, entries, resumenPeriodLabel(periods), options.title?.trim() || SHEET_TITLE);
   // Parametros se arma primero (las hojas la referencian) pero se muestra última.

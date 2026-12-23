@@ -504,13 +504,14 @@ export const useApplyCommissionExtras = () => {
 
 /** Parámetros vigentes que van a la hoja Parametros. Lo que la base no tenga sale por defecto. */
 async function fetchReportSetup() {
-  const [settings, bonusTiers, agreements, changeTiers] = await Promise.all([
+  const [settings, bonusTiers, agreements, changeTiers, adminFees] = await Promise.all([
     commissionFrom('commission_settings').select('*').limit(1).maybeSingle(),
     commissionFrom('commission_bonus_tiers').select('id,salesperson_id,min_base,percent').order('min_base'),
     commissionFrom('commission_agreements').select(AGREEMENT_COLUMNS).order('name'),
     commissionFrom('commission_plan_change_tiers').select('id,min_difference,amount').order('min_difference'),
+    commissionFrom('commission_admin_fees').select('*').eq('is_active', true),
   ]);
-  for (const { error } of [settings, bonusTiers, agreements, changeTiers]) if (error && !isMissingInDb(error)) throw error;
+  for (const { error } of [settings, bonusTiers, agreements, changeTiers, adminFees]) if (error && !isMissingInDb(error)) throw error;
   const row = settings.data as unknown as CommissionSettings | null;
   return {
     parameters: {
@@ -519,6 +520,7 @@ async function fetchReportSetup() {
       bonusTiers: (bonusTiers.data ?? []) as CommissionBonusTier[],
       agreements: (agreements.data ?? []) as CommissionAgreement[],
       changeTiers: (changeTiers.data ?? []) as CommissionPlanChangeTier[],
+      adminFees: (adminFees.data ?? []) as CommissionAdminFee[],
     },
     options: row?.report_options ?? {},
   };

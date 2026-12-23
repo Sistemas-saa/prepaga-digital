@@ -32,3 +32,13 @@ Vuelta atrás: `sql/produccion-comisiones-planilla-REVERTIR.sql`. Se niega si ya
 2. **Agregar línea** para lo que no existe como venta: PO, continuidad, inclusiones y cambios de contratos viejos, ventas compartidas.
 3. Generar borrador, revisar ajustes, exportar el Excel. Si alguien edita el Excel y el total cambia, «Liquidado en sistema» se pinta.
 4. Cerrar y marcar pagada. Pagada es definitiva; cerrada se puede anular y las ventas vuelven a quedar pendientes.
+
+## Excel: qué es fórmula y qué no
+
+- Todo lo calculado es fórmula y lee la hoja `Parametros`: IVA, % por vendedor y tipo, gasto administrativo, convenios,
+  tramos de cambio de plan, del viático y de la bonificación.
+- **Una celda lleva fórmula solo si da exactamente lo liquidado.** Un gasto, % o monto acordado a mano sale como valor.
+  Por eso cambiar un parámetro en el sistema nunca altera el Excel de una liquidación vieja.
+- Cambio de plan: la fórmula necesita la cuota anterior (**Detalle**). La diferencia se ve en la columna `Dif. de cuota`.
+- Hojas en el orden en que se generaron las liquidaciones. `Fec` = primer día del período, salvo que se elija otra cosa en
+  Configuración → Diseño del Excel.

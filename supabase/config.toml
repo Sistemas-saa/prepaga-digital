@@ -34,7 +34,7 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.generate-pdf]
-verify_jwt = false
+verify_jwt = true
 
 [functions.get-document-download-url]
 verify_jwt = false

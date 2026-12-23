@@ -78,24 +78,24 @@ VEND_CAPACITY = 20
 TITLE = "PLANILLA DE LIQUIDACION DE COMISIONES - VENTAS"
 RESUMEN_TITLE = "PLANILLA DE LIQUIDACION DE COMISIONES - VENTAS -   R  E  S  U  M  E  N"
 FIRST_ROW = 4          # primera fila despues de las bandas de arriba
-LAST_COL = "O"         # las bandas cubren A..O
-COLUMNS = [            # A..O como el original; P..R manuales (a la derecha de Obs)
-    "Rec N°", "Fec", "Nombre", "Plan", "M", "Cto N°", "Vidas", "Total", "G Adm", "Cuota",
-    "Cuota - IVA", "%", "Comision", "Adicional", "Obs",
+LAST_COL = "M"         # las bandas cubren A..M (Rec Nº a Comision)
+COLUMNS = [            # A..O como el original; P..R manuales (a la derecha de Notas)
+    "Rec Nº", "Fec", "Nombre", "Plan", "M", "ID", "Vidas", "Total", "G Adm", "Cuota",
+    "Cuota - IVA", "%", "Comision", "OBSERVACION", "Notas",
     "G Adm manual", "% manual", "Adicional manual",
 ]
 COL = {name: get_column_letter(i + 1) for i, name in enumerate(COLUMNS)}
-MONEY_COLS = ["Total", "G Adm", "Cuota", "Cuota - IVA", "Comision", "Adicional",
+MONEY_COLS = ["Total", "G Adm", "Cuota", "Cuota - IVA", "Comision", "OBSERVACION",
               "G Adm manual", "Adicional manual"]
 PCT_COLS = ["%", "% manual"]
 MANUAL_COLS = ["G Adm manual", "% manual", "Adicional manual"]
-BORDER_COLS = [c for c in COLUMNS if c != "Obs"]   # Obs va sin borde
+BORDER_COLS = [c for c in COLUMNS if c != "Notas"]   # Obs va sin borde
 SUBTOTAL_COLS = ["Vidas", "Total", "G Adm", "Cuota", "Cuota - IVA", "Comision"]
 SUBTOTAL_BOLD = ["Cuota - IVA", "Comision"]
-CENTER_COLS = ["Fec", "Plan", "M", "Cto N°", "Vidas"]
-WIDTHS = {"Rec N°": 8, "Fec": 10, "Nombre": 30, "Plan": 6, "M": 5, "Cto N°": 12, "Vidas": 6,
+CENTER_COLS = ["Fec", "Plan", "M", "ID", "Vidas"]
+WIDTHS = {"Rec Nº": 9, "Fec": 10, "Nombre": 34, "Plan": 8, "M": 7, "ID": 11, "Vidas": 6,
           "Total": 11, "G Adm": 9, "Cuota": 11, "Cuota - IVA": 12, "%": 7, "Comision": 12,
-          "Adicional": 10, "Obs": 30, "G Adm manual": 11, "% manual": 9, "Adicional manual": 11}
+          "OBSERVACION": 14, "Notas": 32, "G Adm manual": 11, "% manual": 9, "Adicional manual": 11}
 SECTION_LABEL = {"INDIVIDUAL": "INDIVIDUALES / FAMILIARES", "GRUPAL": "EMPRESARIALES"}
 BONIF_PCTS = (0.08, 0.12, 0.15)   # columnas Bonif N% del Resumen = lista de la celda del %
 # nombres de ambito hoja que define cada hoja de vendedor y lee el Resumen
@@ -106,7 +106,7 @@ FMT_GS = "#,##0"
 FMT_PCT = "0.00%"       # Parametros
 FMT_PCT_INT = "0%"      # hojas de vendedor (0.00% si el % no es entero)
 FMT_DATE = "dd/mm/yyyy"
-FMT_PERIODO = r"mmmm\-yy"
+FMT_PERIODO = "mmmm yyyy"
 FMT_BASE = '"base "#,##0'   # base de la Bonificacion (columna O): sigue siendo numero
 
 FILL_INPUT = PatternFill("solid", fgColor="FFF9C4")    # amarillo claro: insumo (Parametros)
@@ -116,6 +116,7 @@ FILL_ALERT = PatternFill("solid", fgColor="FFB3B3")
 FILL_BLACK = PatternFill("solid", fgColor="FF000000")
 FILL_GREY = PatternFill("solid", fgColor="FFC0C0C0")
 FILL_GREEN = PatternFill("solid", fgColor="FF92D050")
+FILL_ORANGE = PatternFill("solid", fgColor="FFFFC000")
 FILL_TOTAL = PatternFill("solid", fgColor="FF99CC00")  # Total del Resumen
 BOLD = Font(bold=True)
 THIN = Side(style="thin", color="B0B0B0")
@@ -358,7 +359,7 @@ def import_seller(cfg: dict, ws, wv, params: Params) -> Seller:
     for need in ("nombre", "total", "comision", "fec"):
         if need not in cols:
             raise SystemExit(f"[{s.hoja}] falta la columna '{need}' en el encabezado (fila {header})")
-    cols.setdefault("rec", cols["fec"] - 1)          # Rossana no tiene titulo "Rec N°"
+    cols.setdefault("rec", cols["fec"] - 1)          # Rossana no tiene titulo "Rec Nº"
     c_adic = cols["comision"] + 1                    # adicional: columna a la derecha de Comision
     c_dif = c_adic + 1                               # etiqueta "DIF"
 
@@ -616,7 +617,7 @@ def row_formulas(t: str, bloque: str) -> dict:
               f'IFERROR(VLOOKUP({R("M")},tbl_PctExcepcion,2,FALSE),'
               f'SUMIFS(PctV_Pct,PctV_Vendedor,$C$2,PctV_Bloque,"{bloque}"))))'),
         "Comision": f'{R("Cuota - IVA")}*{R("%")}',
-        "Adicional": f'IF({R("Adicional manual")}<>"",{R("Adicional manual")},IFERROR(VLOOKUP({R("Plan")},tbl_AdicionalPlan,2,FALSE),0))',
+        "OBSERVACION": f'IF({R("Adicional manual")}<>"",{R("Adicional manual")},IFERROR(VLOOKUP({R("Plan")},tbl_AdicionalPlan,2,FALSE),0))',
     }
 
 
@@ -628,11 +629,12 @@ def pct_format(p) -> str:
 
 
 def band(ws, r: int, fill: PatternFill, white=False):
-    """Banda negra o gris de A a O."""
+    """Banda negra o gris de Rec Nº a Comision."""
     for c in range(1, column_index_from_string(LAST_COL) + 1):
         cell = ws.cell(r, c)
         cell.fill = fill
-        cell.font = arial(10, white=white)
+        cell.font = arial(8, white=white)
+        cell.border = BOX_K
 
 
 def style(cell, size=8, bold=False, italic=False, white=False, fill=None, border=False, fmt=None, h=None, wrap=False):
@@ -663,13 +665,14 @@ def build_seller_sheet(wb, s: Seller, params: Params):
 
     # --- bandas de arriba -------------------------------------------------------------
     band(ws, 1, FILL_BLACK, white=True)
-    style(ws["A1"], 10, bold=True, white=True).value = TITLE
+    style(ws["A1"], 8, bold=True, white=True, h="center").value = TITLE
+    ws.merge_cells(f"A1:{LAST_COL}1")
     for r in (2, 3):
         band(ws, r, FILL_GREY)
-    style(ws["A2"], 10, bold=True, fill=FILL_GREY).value = "VENDEDOR"
-    style(ws["C2"], 11, bold=True, fill=FILL_GREY).value = s.nombre
-    style(ws["A3"], 10, bold=True, fill=FILL_GREY).value = "PERIODO"
-    style(ws["C3"], 11, italic=True, fill=FILL_GREY, fmt=FMT_PERIODO, h="left").value = s.periodo
+    style(ws["A2"], 8, bold=True, fill=FILL_GREY).value = "VENDEDOR"
+    style(ws["C2"], 8, italic=True, fill=FILL_GREY).value = s.nombre
+    style(ws["A3"], 8, bold=True, fill=FILL_GREY).value = "PERIODO"
+    style(ws["C3"], 8, italic=True, fill=FILL_GREY, fmt=FMT_PERIODO, h="left").value = s.periodo
 
     # --- secciones ----------------------------------------------------------------------
     secs = s.sections()
@@ -680,11 +683,11 @@ def build_seller_sheet(wb, s: Seller, params: Params):
         t = s.table(bloque)
         if with_bands:
             band(ws, r, FILL_GREY)
-            style(ws.cell(r, 2), 10, bold=True, fill=FILL_GREY).value = SECTION_LABEL[bloque]
+            style(ws.cell(r, 1), 8, bold=True, fill=FILL_GREY).value = SECTION_LABEL[bloque]
             r += 1
         header = r
         for j, h in enumerate(COLUMNS):
-            cell = style(ws.cell(header, j + 1, h), 11, bold=True, border=h in BORDER_COLS,
+            cell = style(ws.cell(header, j + 1, h), 8, bold=True, border=h in BORDER_COLS,
                          fill=FILL_MANUAL if h in MANUAL_COLS else None,
                          h="center" if h in CENTER_COLS else None)
             if h in MANUAL_COLS:
@@ -696,9 +699,9 @@ def build_seller_sheet(wb, s: Seller, params: Params):
         for i, row in enumerate(rows):
             rr = first + i
             values = {
-                "Rec N°": row.rec, "Fec": row.fec, "Nombre": row.nombre, "Plan": row.plan, "M": row.m,
-                "Cto N°": row.cto, "Vidas": row.vidas, "Total": row.total,
-                "Obs": " | ".join(row.obs) if row.obs else None,
+                "Rec Nº": row.rec, "Fec": row.fec, "Nombre": row.nombre, "Plan": row.plan, "M": row.m,
+                "ID": row.cto, "Vidas": row.vidas, "Total": row.total,
+                "Notas": " | ".join(row.obs) if row.obs else None,
                 "G Adm manual": row.gadm_manual, "% manual": row.pct_manual,
                 "Adicional manual": row.adic_manual,
             }
@@ -707,9 +710,9 @@ def build_seller_sheet(wb, s: Seller, params: Params):
                 cell = ws.cell(rr, j + 1)
                 cell.value = "=" + formulas[h] if h in formulas else values[h]
                 fmt = (FMT_GS if h in MONEY_COLS else pct_format(pct if h == "%" else row.pct_manual)
-                       if h in PCT_COLS else FMT_DATE if h == "Fec" else "0" if h in ("Cto N°", "Vidas") else None)
-                fill = FILL_GREEN if h == "Cto N°" else FILL_MANUAL if h in MANUAL_COLS else None
-                style(cell, 8, border=h in BORDER_COLS, fill=fill, fmt=fmt, h=col_align(h), wrap=h == "Obs")
+                       if h in PCT_COLS else FMT_DATE if h == "Fec" else "0" if h in ("ID", "Vidas") else None)
+                fill = FILL_ORANGE if h == "ID" else FILL_MANUAL if h in MANUAL_COLS else None
+                style(cell, 8, border=h in BORDER_COLS, fill=fill, fmt=fmt, h=col_align(h), wrap=h == "Notas")
         last = first + len(rows) - 1
         sub = last + 1
         # subtotal gris = fila de totales de la tabla: queda pegada a los datos al insertar filas
@@ -717,7 +720,7 @@ def build_seller_sheet(wb, s: Seller, params: Params):
             cell = ws[f"{COL[h]}{sub}"]
             if h in SUBTOTAL_COLS:
                 cell.value = f"=SUM({cref(t, h)})"
-            style(cell, 11, bold=h in SUBTOTAL_BOLD, fill=FILL_GREY, border=True, fmt=FMT_GS,
+            style(cell, 8, bold=h in SUBTOTAL_BOLD, fill=FILL_GREY, border=True, fmt=FMT_GS,
                   h="center" if h == "Vidas" else None)
         tcols = []
         for j, h in enumerate(COLUMNS):
@@ -742,16 +745,14 @@ def build_seller_sheet(wb, s: Seller, params: Params):
         r = sub + 1
 
     # --- franja negra -------------------------------------------------------------------
-    black = r + 1
+    black = r
     band(ws, black, FILL_BLACK, white=True)
-    if len(info) > 1:
-        for h in SUBTOTAL_COLS:
-            c = COL[h]
-            style(ws[f"{c}{black}"], 11, bold=True, white=True, fill=FILL_BLACK, fmt=FMT_GS,
-                  h="center" if h == "Vidas" else None).value = "=" + "+".join(f"{c}{x['sub']}" for x in info)
-        tot = black
-    else:
-        tot = info[0]["sub"]
+    style(ws.cell(black, 1), 8, bold=True, white=True, fill=FILL_BLACK, border=True).value = "TOTALES"
+    for h in SUBTOTAL_COLS:
+        c = COL[h]
+        style(ws[f"{c}{black}"], 8, bold=True, white=True, fill=FILL_BLACK, border=True, fmt=FMT_GS,
+              h="center" if h == "Vidas" else None).value = "=" + "+".join(f"{c}{x['sub']}" for x in info)
+    tot = black
 
     # --- pie: etiqueta en K, valor en M -------------------------------------------------
     K, L, M, O = "K", "L", "M", "O"
@@ -761,7 +762,7 @@ def build_seller_sheet(wb, s: Seller, params: Params):
         rr = black + 1 + len(lines)
         lines[key] = rr
         for c in (K, L, M):
-            style(ws[f"{c}{rr}"], 9, bold=bold, border=True, fill=fill, fmt=FMT_GS)
+            style(ws[f"{c}{rr}"], 9 if bold and c == M else 8, bold=bold, border=True, fill=fill, fmt=FMT_GS)
         style(ws[f"{K}{rr}"], 8, bold=True, border=True, fill=fill).value = label
         ws[f"{M}{rr}"].value = value
         return rr
@@ -777,7 +778,7 @@ def build_seller_sheet(wb, s: Seller, params: Params):
     ws.add_data_validation(dv)
     dv.add(f"{L}{rb}")
     line("Otros", f.otros_label or "OTROS", f.otros or None)
-    line("Adicional", "ADICIONAL", "=" + "+".join(f"SUM({cref(x['table'], 'Adicional')})" for x in info))
+    line("Adicional", "ADICIONAL", "=" + "+".join(f"SUM({cref(x['table'], 'OBSERVACION')})" for x in info))
     line("Descuentos", "Descuentos", f.descuentos or None)
     rt = line("TotalCobrar", "TOTAL A COBRAR", None, bold=True, fill=FILL_GREY)
     ws[f"{M}{rt}"].value = (f"={M}{tot}+{M}{lines['Viatico']}+{M}{lines['Recupero']}+{M}{lines['BonifMonto']}"
@@ -807,6 +808,9 @@ def build_seller_sheet(wb, s: Seller, params: Params):
 
     for h, w in WIDTHS.items():
         ws.column_dimensions[COL[h]].width = w
+    ws.sheet_view.zoomScale = 120
+    ws.oddHeader.center.text = "&A"
+    ws.oddFooter.center.text = "Página &P"
     return ws
 
 
@@ -901,8 +905,8 @@ LEEME = [
     ("Si el vendedor vende a empresas, la hoja tiene dos secciones con banda gris: INDIVIDUALES / FAMILIARES y EMPRESARIALES. La sección define el bloque: sus filas usan el % INDIVIDUAL o el % GRUPAL del vendedor. Con dos secciones, la franja negra suma los dos subtotales.", None),
     ("", None),
     ("Qué se completa a mano", "h"),
-    ("• C2: nombre del vendedor, igual a 'Vendedor' en tbl_PctVendedor y tbl_Vendedores. C3: la fecha del día 1 del mes (ej. 1/6/2026); se ve 'junio-26' y le pone el mes al título DESCUENTOS.", None),
-    ("• Tabla: Rec N°, Fec, Nombre, Plan, M, Cto N°, Vidas, Total y Obs. G Adm, Cuota, Cuota - IVA, %, Comision y Adicional son fórmulas: no se tocan.", None),
+    ("• C2: nombre del vendedor, igual a 'Vendedor' en tbl_PctVendedor y tbl_Vendedores. C3: la fecha del día 1 del mes (ej. 1/6/2026); se ve 'junio 2026' y le pone el mes al título DESCUENTOS.", None),
+    ("• Tabla: Rec Nº, Fec, Nombre, Plan, M, ID, Vidas, Total y Notas. G Adm, Cuota, Cuota - IVA, %, Comision y OBSERVACION (montos adicionales) son fórmulas: no se tocan.", None),
     ("• Pie, columna M: Viatico, RECUPERO, OTROS (o la etiqueta que traía la planilla original, ej. AJUSTE VALE) y Descuentos (en positivo).", None),
     ("• Bonificacion: el % en L (lista 8% / 12% / 15%) y la base en O ('base 1.234.567'). El monto (M = O × L) se calcula solo.", None),
     ("• ADICIONAL (suma de la columna Adicional) y TOTAL A COBRAR son fórmulas.", None),
@@ -917,8 +921,8 @@ LEEME = [
     ("• Las tablas tienen filas vacías al final: agregar ahí, sin insertar filas en el medio, y las fórmulas las toman solas.", None),
     ("", None),
     ("Pisar un valor en una fila puntual", "h"),
-    ("• Columnas naranjas a la derecha de Obs: P 'G Adm manual', Q '% manual', R 'Adicional manual'. Si tienen un valor, se usa ese en lugar del parámetro. Vacías = regla de Parametros.", None),
-    ("• Usarlas solo para casos que no siguen la regla y dejar el motivo en Obs. Así no se rompe ninguna fórmula.", None),
+    ("• Columnas naranjas a la derecha de Notas: P 'G Adm manual', Q '% manual', R 'Adicional manual'. Si tienen un valor, se usa ese en lugar del parámetro. Vacías = regla de Parametros.", None),
+    ("• Usarlas solo para casos que no siguen la regla y dejar el motivo en Notas. Así no se rompe ninguna fórmula.", None),
     ("• El % se pinta de rojo cuando la fila no tiene regla aplicable (ni excepción ni % del vendedor para el bloque de la sección): revisar Parametros o cargar el % manual.", None),
     ("", None),
     ("Agregar una fila de venta", "h"),

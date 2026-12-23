@@ -46,8 +46,8 @@ export interface CommissionAdjustmentPreset {
 /** Cómo sale el Excel. Todo opcional: sin definir rige el diseño de la planilla original. */
 export interface CommissionReportOptions {
   title?: string;
-  /** Columna Fec: inicio del contrato (por defecto) o fecha de la venta. */
-  date_source?: 'inicio' | 'venta';
+  /** Columna Fec: primer día del período (por defecto, como la planilla), inicio del contrato o fecha de la venta. */
+  date_source?: 'periodo' | 'inicio' | 'venta';
   /** Columna ID cuando nadie cargó el ID del cliente. */
   id_source?: 'documento' | 'contrato' | 'vacio';
   id_header?: string;
