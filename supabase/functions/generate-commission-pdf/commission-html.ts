@@ -24,11 +24,31 @@ const SALE_TYPE_LABELS: Record<string, string> = {
   cambio_plan: "Cambio de Plan",
 };
 
-/** Nunca devuelve vacío por un valor desconocido: muestra el código crudo. */
-export function saleTypeLabel(value?: string | null): string {
+/**
+ * Nunca devuelve vacío por un valor desconocido: muestra el código crudo.
+ * `custom` = nombres de los tipos propios de la empresa (`commission_types`).
+ */
+export function saleTypeLabel(value?: string | null, custom: Record<string, string> = {}): string {
   if (!value) return "";
-  return SALE_TYPE_LABELS[value] ?? value;
+  return SALE_TYPE_LABELS[value] ?? custom[value] ?? value;
 }
+
+/** Viático, bonificación, descuentos... `commission_period_adjustments`. */
+export interface CommissionAdjustmentPdf {
+  concept: string;
+  sign: number;
+  amount: number;
+  notes: string | null;
+}
+
+const ADJUSTMENT_LABELS: Record<string, string> = {
+  viatico: "Viático",
+  recupero: "Recupero",
+  bonificacion: "Bonificación",
+  adicional: "Adicional",
+  descuento: "Descuento",
+  otro: "Otro",
+};
 
 export interface CommissionItemPdf {
   item_number: number;
@@ -74,12 +94,18 @@ export function buildCommissionHtml(
   period: CommissionPeriodPdf,
   items: CommissionItemPdf[],
   branding: CommissionBrandingPdf,
+  adjustments: CommissionAdjustmentPdf[] = [],
+  typeNames: Record<string, string> = {},
 ): string {
+  // Mismo cálculo que la vista commission_period_payable.
+  const payable = Number(period.total_amount) + adjustments.reduce((sum, a) => sum + a.sign * Number(a.amount), 0);
+  const adjustmentRows = adjustments.map((a) => `
+      <tr><td>${escapeHtml(ADJUSTMENT_LABELS[a.concept] ?? a.concept)}${a.notes ? ` (${escapeHtml(a.notes)})` : ""}</td><td class="amount">${a.sign < 0 ? "-" : ""}${formatNumber(a.amount)}</td></tr>`).join("");
   const itemRows = items.map((item) => `
     <tr>
       <td>${item.item_number}</td>
       <td>${escapeHtml(item.group_type)}</td>
-      <td>${escapeHtml(saleTypeLabel(item.sale_type))}</td>
+      <td>${escapeHtml(saleTypeLabel(item.sale_type, typeNames))}</td>
       <td>${formatDateOnly(item.sale_date)}</td>
       <td class="amount">${formatNumber(item.commission_amount)}</td>
       <td>${escapeHtml(item.client_display_id ?? "")}</td>
@@ -128,6 +154,7 @@ export function buildCommissionHtml(
   .amount { text-align: right; font-variant-numeric: tabular-nums; }
   .totals { margin-top: 4mm; margin-left: auto; width: 52%; border-collapse: collapse; }
   .totals td { border: 1px solid #9ca3af; padding: 6px; }
+  .payable td { font-weight: 700; background: #e5e7eb; }
   .words { margin-top: 3mm; font-weight: 700; text-align: right; }
 </style></head><body>
 <table class="print-shell">
@@ -145,8 +172,9 @@ export function buildCommissionHtml(
       <th>Item</th><th>Tipo</th><th>Tipo Venta</th><th>Fecha</th><th>Monto Comisión</th><th>Id Cliente</th>
       <th>Sec</th><th>Cliente</th><th>Plan</th><th>%</th><th>Concepto</th>
     </tr></thead><tbody>${itemRows}</tbody></table>
-    <table class="totals"><tr><td>Total x Concepto</td><td class="amount">${escapeHtml(period.currency_code)} ${formatNumber(period.total_amount)}</td></tr></table>
-    <div class="words">${guaraniesInWords(period.total_amount)}</div>
+    <table class="totals"><tr><td>Total x Concepto</td><td class="amount">${escapeHtml(period.currency_code)} ${formatNumber(period.total_amount)}</td></tr>${adjustmentRows}${adjustments.length ? `
+      <tr class="payable"><td>Total a cobrar</td><td class="amount">${escapeHtml(period.currency_code)} ${formatNumber(payable)}</td></tr>` : ""}</table>
+    ${payable >= 0 ? `<div class="words">${guaraniesInWords(payable)}</div>` : ""}
   </td></tr></tbody>
 </table></body></html>`;
 }

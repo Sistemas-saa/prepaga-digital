@@ -8,14 +8,20 @@ import type {
   CommissionAdjustment,
   CommissionAdminFee,
   CommissionAdjustmentInput,
+  CommissionAgreement,
   CommissionBase,
   CommissionBonusTier,
   CommissionExportRow,
+  CommissionGroupType,
   CommissionItem,
+  CommissionManualEntry,
+  CommissionManualEntryInput,
   CommissionPayable,
   CommissionPaymentCandidate,
+  CommissionPendingEntry,
   CommissionPeriod,
   CommissionPeriodExtras,
+  CommissionPlanChangeTier,
   CommissionPlanSetting,
   CommissionPreviewItem,
   CommissionPreviewParams,
@@ -23,6 +29,7 @@ import type {
   CommissionRule,
   CommissionRuleInput,
   CommissionSaleAlert,
+  CommissionSaleDetails,
   CommissionSettings,
   CommissionSalespersonConfig,
   CommissionSalespersonRate,
@@ -84,7 +91,7 @@ export const useSaveCommissionSettings = () => {
     // contra una base sin las migraciones 20261221000001 / 20261222000001
     // (PostgREST rechaza columnas inexistentes).
     mutationFn: async ({ contract_start_from, ...input }: Pick<CommissionSettings, 'accrual_event' | 'liquidation_prefix' | 'is_enabled'>
-      & Partial<Pick<CommissionSettings, 'contract_start_from' | 'tax_divisor' | 'maternity_extra_amount' | 'alert_start_days' | 'alert_duplicate_months'>>) => {
+      & Partial<Pick<CommissionSettings, 'contract_start_from' | 'tax_divisor' | 'maternity_extra_amount' | 'alert_start_days' | 'alert_duplicate_months' | 'sale_total_excludes_fee' | 'allowance_step'>>) => {
       if (!profile?.company_id) throw new Error('No se encontró la empresa del usuario.');
       const prefix = input.liquidation_prefix.trim();
       if (!prefix) throw new Error('El prefijo de liquidación es obligatorio.');
@@ -495,6 +502,28 @@ export const useApplyCommissionExtras = () => {
   });
 };
 
+/** Parámetros vigentes que van a la hoja Parametros. Lo que la base no tenga sale por defecto. */
+async function fetchReportSetup() {
+  const [settings, bonusTiers, agreements, changeTiers] = await Promise.all([
+    commissionFrom('commission_settings').select('*').limit(1).maybeSingle(),
+    commissionFrom('commission_bonus_tiers').select('id,salesperson_id,min_base,percent').order('min_base'),
+    commissionFrom('commission_agreements').select(AGREEMENT_COLUMNS).order('name'),
+    commissionFrom('commission_plan_change_tiers').select('id,min_difference,amount').order('min_difference'),
+  ]);
+  for (const { error } of [settings, bonusTiers, agreements, changeTiers]) if (error && !isMissingInDb(error)) throw error;
+  const row = settings.data as unknown as CommissionSettings | null;
+  return {
+    parameters: {
+      taxDivisor: Number(row?.tax_divisor ?? 1.1),
+      allowanceStep: Number(row?.allowance_step ?? 1_000_000),
+      bonusTiers: (bonusTiers.data ?? []) as CommissionBonusTier[],
+      agreements: (agreements.data ?? []) as CommissionAgreement[],
+      changeTiers: (changeTiers.data ?? []) as CommissionPlanChangeTier[],
+    },
+    options: row?.report_options ?? {},
+  };
+}
+
 const EXPORT_PAGE_SIZE = 1000; // max_rows de PostgREST: pedir más corta en silencio
 
 /**
@@ -521,11 +550,12 @@ async function fetchAllPages<T>(
  */
 export const downloadCommissionXlsx = async (periodIds: string[]) => {
   if (!periodIds.length) throw new Error('No hay liquidaciones para exportar.');
-  const [{ data: periods, error: periodsError }, rows, adjustments, customTypes, { buildLiquidacionWorkbook, liquidacionFileName }] = await Promise.all([
+  const [{ data: periods, error: periodsError }, rows, adjustments, customTypes, setup, { buildLiquidacionWorkbook, liquidacionFileName }] = await Promise.all([
     commissionFrom('commission_periods').select('*').in('id', periodIds),
     fetchAllPages<CommissionExportRow>((from, to) => supabase.rpc('commission_export_rows', { p_period_ids: periodIds }).range(from, to)),
     fetchAllPages<CommissionAdjustment>((from, to) => adjustmentsFrom().select('*').in('period_id', periodIds).order('created_at').order('id').range(from, to)),
     fetchCommissionTypes(),
+    fetchReportSetup(),
     import('@/lib/commissions/exportLiquidacionXlsx'),
   ]);
   if (periodsError) throw periodsError;
@@ -538,6 +568,7 @@ export const downloadCommissionXlsx = async (periodIds: string[]) => {
     rows,
     adjustments,
     typeCodes: Object.fromEntries((customTypes ?? []).map((t) => [t.code, t.report_code || t.name])),
+    ...setup,
   });
   const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   const link = document.createElement('a');
@@ -589,7 +620,7 @@ export const useCommissionTypes = () => {
 };
 
 /** Un cambio de parámetros puede mover cualquier cálculo: se refresca todo el módulo. */
-const useParamMutation = <T,>(mutationFn: (input: T, companyId: string) => Promise<void>, success: string) => {
+const useParamMutation = <T,>(mutationFn: (input: T, companyId: string) => Promise<void>, success: string | null) => {
   const { profile } = useSimpleAuthContext();
   const queryClient = useQueryClient();
   return useMutation({
@@ -597,7 +628,7 @@ const useParamMutation = <T,>(mutationFn: (input: T, companyId: string) => Promi
       if (!profile?.company_id) throw new Error('Empresa no disponible');
       await mutationFn(input, profile.company_id);
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['commissions', profile?.company_id] }); toast.success(success); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['commissions', profile?.company_id] }); if (success) toast.success(success); },
     onError: (error) => {
       const { code, message } = error as { code?: string; message?: string };
       toast.error(code === '23505' ? 'Ya existe uno igual (mismo nombre, misma fecha de vigencia o mismo tramo).' : `No se pudo guardar: ${message || 'Error inesperado'}`);
@@ -617,7 +648,7 @@ export const useCreateCommissionType = () => useParamMutation(async (input: Comm
   });
 }, 'Tipo de comisión creado');
 
-export const useUpdateCommissionType = () => useParamMutation(async ({ id, ...changes }: { id: string; name?: string; report_code?: string | null; is_active?: boolean; counts_for_extras?: boolean }) => {
+export const useUpdateCommissionType = () => useParamMutation(async ({ id, ...changes }: { id: string; name?: string; report_code?: string | null; is_active?: boolean; counts_for_extras?: boolean; group_type?: CommissionGroupType | null; report_as_extra?: boolean }) => {
   const { error } = await commissionFrom('commission_types').update(changes).eq('id', id);
   if (error) throw error;
 }, 'Tipo actualizado');
@@ -629,7 +660,7 @@ export const useCommissionAdminFees = () => {
     queryKey: ['commissions', companyId, 'admin-fees'],
     enabled: Boolean(companyId),
     queryFn: async (): Promise<CommissionAdminFee[]> => {
-      const { data, error } = await commissionFrom('commission_admin_fees').select('id,sale_type,amount,valid_from,valid_to,is_active')
+      const { data, error } = await commissionFrom('commission_admin_fees').select('*')
         .eq('company_id', companyId!).eq('is_active', true).order('sale_type').order('valid_from', { ascending: false });
       if (error) throw error;
       return data as CommissionAdminFee[];
@@ -638,7 +669,7 @@ export const useCommissionAdminFees = () => {
 };
 
 /** Mismo tipo y misma fecha = corrige el monto; otra fecha = nueva vigencia (la anterior se conserva). */
-export const useSaveCommissionAdminFee = () => useParamMutation(async (input: { sale_type: string; amount: number; valid_from: string }, companyId) => {
+export const useSaveCommissionAdminFee = () => useParamMutation(async (input: { sale_type: string; amount: number; valid_from: string; per_person?: boolean }, companyId) => {
   const { error } = await commissionFrom('commission_admin_fees')
     .upsert({ ...input, company_id: companyId, is_active: true }, { onConflict: 'company_id,sale_type,valid_from' });
   if (error) throw error;
@@ -775,3 +806,109 @@ export const useCommissionSaleAlerts = (params: CommissionPreviewParams) => useQ
     return (data || []) as CommissionSaleAlert[];
   },
 });
+
+// ---------------------------------------------------------------------------
+// Planilla (migración 20261223000001): convenios, tramos de cambio de plan, datos
+// de cada venta al liquidar y líneas que no son una venta del sistema. Sin la
+// migración devuelven `null` y las pantallas ocultan estas partes.
+// ---------------------------------------------------------------------------
+
+const AGREEMENT_COLUMNS = 'id,code,name,percent,admin_fee,is_active';
+
+export const useCommissionPlanillaParams = () => {
+  const { profile } = useSimpleAuthContext();
+  const companyId = profile?.company_id;
+  return useQuery({
+    queryKey: ['commissions', companyId, 'planilla-params'],
+    enabled: Boolean(companyId),
+    queryFn: async () => {
+      const [agreements, tiers] = await Promise.all([
+        commissionFrom('commission_agreements').select(AGREEMENT_COLUMNS).eq('company_id', companyId!).order('name'),
+        commissionFrom('commission_plan_change_tiers').select('id,min_difference,amount').eq('company_id', companyId!).order('min_difference'),
+      ]);
+      const error = agreements.error || tiers.error;
+      if (isMissingInDb(error)) return null;
+      if (error) throw error;
+      return { agreements: agreements.data as CommissionAgreement[], tiers: tiers.data as CommissionPlanChangeTier[] };
+    },
+  });
+};
+
+export const useSaveCommissionAgreement = () => useParamMutation(async ({ id, ...input }: Omit<CommissionAgreement, 'id'> & { id?: string }, companyId) => {
+  const { error } = id
+    ? await commissionFrom('commission_agreements').update(input).eq('id', id)
+    : await commissionFrom('commission_agreements').insert({ ...input, company_id: companyId });
+  if (error) throw error;
+}, 'Convenio guardado');
+
+export const useAddPlanChangeTier = () => useParamMutation(async (input: { min_difference: number; amount: number | null }, companyId) => {
+  const { error } = await commissionFrom('commission_plan_change_tiers').insert({ ...input, company_id: companyId });
+  if (error) throw error;
+}, 'Tramo guardado');
+
+export const useDeletePlanChangeTier = () => useParamMutation(async (id: string) => {
+  const { error } = await commissionFrom('commission_plan_change_tiers').delete().eq('id', id);
+  if (error) throw error;
+}, 'Tramo eliminado');
+
+/** Medios de cobro, ajustes frecuentes y opciones del Excel. */
+export const useSaveCommissionLists = () => useParamMutation(async (input: Partial<Pick<CommissionSettings, 'payment_methods' | 'adjustment_presets' | 'report_options'>>, companyId) => {
+  const { error } = await commissionFrom('commission_settings').update(input as never).eq('company_id', companyId);
+  if (error) throw error;
+}, 'Parámetros guardados');
+
+/** `sale_id` → datos completados al liquidar. */
+export const useCommissionSaleDetails = (saleIds: string[]) => {
+  const { profile } = useSimpleAuthContext();
+  const { data: params } = useCommissionPlanillaParams();
+  return useQuery({
+    queryKey: ['commissions', profile?.company_id, 'payment-candidates', 'details', saleIds],
+    enabled: Boolean(params) && saleIds.length > 0,
+    queryFn: async () => {
+      const { data, error } = await commissionFrom('commission_sale_details').select('*').in('sale_id', saleIds);
+      if (error) throw error;
+      return new Map((data || []).map((row) => [row.sale_id, row as CommissionSaleDetails]));
+    },
+  });
+};
+
+/** Sólo manda los campos indicados: lo demás de esa venta se conserva. */
+export const useSaveCommissionSaleDetails = () => useParamMutation(async ({ saleId, ...changes }: { saleId: string } & Partial<CommissionSaleDetails>, companyId) => {
+  const { error } = await commissionFrom('commission_sale_details')
+    .upsert({ ...changes, sale_id: saleId, company_id: companyId }, { onConflict: 'sale_id' });
+  if (error) throw error;
+}, null);
+
+/** Líneas cargadas a mano que siguen sin liquidar, con su cálculo. `null` = la base no las tiene. */
+export const useCommissionPendingEntries = (params: CommissionPreviewParams | null) => useQuery({
+  queryKey: ['commissions', params?.companyId, 'preview', 'entries', params],
+  enabled: Boolean(params),
+  queryFn: async (): Promise<CommissionPendingEntry[] | null> => {
+    const { data: calcs, error } = await supabase.rpc('commission_pending_entries', {
+      p_company_id: params!.companyId, p_salesperson_id: params!.salespersonId, p_from: params!.periodStart, p_to: params!.periodEnd,
+    });
+    if (isMissingInDb(error)) return null;
+    if (error) throw error;
+    if (!calcs?.length) return [];
+    const rows = await commissionFrom('commission_manual_entries').select('*').in('id', calcs.map((row) => row.entry_id));
+    if (rows.error) throw rows.error;
+    const byId = new Map((rows.data as unknown as CommissionManualEntry[]).map((row) => [row.id, row]));
+    return calcs.flatMap(({ entry_id, ...calc }) => {
+      const entry = byId.get(entry_id);
+      return entry ? [{ ...entry, calc } as CommissionPendingEntry] : [];
+    });
+  },
+});
+
+export const useSaveCommissionManualEntry = () => useParamMutation(async ({ id, ...input }: CommissionManualEntryInput, companyId) => {
+  const { error } = id
+    ? await commissionFrom('commission_manual_entries').update(input).eq('id', id)
+    : await commissionFrom('commission_manual_entries').insert({ ...input, company_id: companyId });
+  if (error) throw error;
+}, 'Línea guardada');
+
+/** La línea se desactiva, no se borra: queda para auditoría. */
+export const useRemoveCommissionManualEntry = () => useParamMutation(async (id: string) => {
+  const { error } = await commissionFrom('commission_manual_entries').update({ is_active: false }).eq('id', id);
+  if (error) throw error;
+}, 'Línea quitada');

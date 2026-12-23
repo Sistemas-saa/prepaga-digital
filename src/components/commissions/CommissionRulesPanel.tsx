@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Pencil, Plus, PowerOff } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -8,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useCommissionCatalog, useCommissionRules, useCommissionTypes, useDeactivateCommissionRule, useSaveCommissionRule } from '@/hooks/useCommissions';
+import { useCommissionCatalog, useCommissionPlanillaParams, useCommissionRules, useCommissionTypes, useDeactivateCommissionRule, useSaveCommissionRule } from '@/hooks/useCommissions';
 import type { CommissionBase, CommissionCalcMode, CommissionGroupType, CommissionRule } from '@/types/commissions';
 import { commissionPersonName } from '@/types/commissions';
 
@@ -38,6 +39,7 @@ export function CommissionRulesPanel({ canManage }: { canManage: boolean }) {
   const { options: typeOptions, labelOf } = useCommissionTypes();
   const save = useSaveCommissionRule();
   const deactivate = useDeactivateCommissionRule();
+  const supportsDifference = Boolean(useCommissionPlanillaParams().data);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Partial<CommissionRule>>(emptyRule);
 
@@ -51,6 +53,7 @@ export function CommissionRulesPanel({ canManage }: { canManage: boolean }) {
   const set = <K extends keyof CommissionRule>(key: K, value: CommissionRule[K]) => setDraft((current) => ({ ...current, [key]: value }));
   const submit = () => {
     if (!draft.valid_from || !draft.calc_mode || !draft.base) return;
+    if (draft.calc_mode === 'difference' && draft.sale_type !== 'cambio_plan') { toast.error('El modo por diferencia sólo vale para el tipo de venta «Cambio de plan».'); return; }
     save.mutate({
       id: draft.id, company_id: draft.company_id || '', salesperson_id: draft.salesperson_id || null, plan_id: draft.plan_id || null,
       sale_type: draft.sale_type || null, group_type: draft.group_type || null,
@@ -72,7 +75,7 @@ export function CommissionRulesPanel({ canManage }: { canManage: boolean }) {
         <TableBody>
           {(rules.data || []).map((rule) => <TableRow key={rule.id} className={!rule.is_active ? 'opacity-50' : ''}>
             <TableCell className="min-w-52"><div className="font-medium">{rule.plan?.name || rule.group_type || 'Todos los planes'}</div><div className="text-xs text-muted-foreground">{rule.salesperson ? commissionPersonName(rule.salesperson) : 'Todos los vendedores'} · {labelOf(rule.sale_type) || 'Todo tipo de venta'}</div></TableCell>
-            <TableCell>{rule.calc_mode === 'percent' ? `${rule.percent ?? 0}%` : `${Number(rule.fixed_amount || 0).toLocaleString('es-PY')} fijo`}<div className="text-xs text-muted-foreground">Base: {BASE_LABEL[rule.base] ?? rule.base}</div></TableCell>
+            <TableCell>{rule.calc_mode === 'difference' ? 'Según la diferencia de cuota' : rule.calc_mode === 'percent' ? `${rule.percent ?? 0}%` : `${Number(rule.fixed_amount || 0).toLocaleString('es-PY')} fijo`}{rule.calc_mode !== 'difference' && <div className="text-xs text-muted-foreground">Base: {BASE_LABEL[rule.base] ?? rule.base}</div>}</TableCell>
             <TableCell>{rule.valid_from}<div className="text-xs text-muted-foreground">hasta {rule.valid_to || 'sin límite'}</div></TableCell>
             <TableCell>{rule.priority}</TableCell><TableCell>{rule.is_active ? 'Activa' : 'Inactiva'}</TableCell>
             {canManage && <TableCell className="text-right"><Button variant="ghost" size="icon" onClick={() => edit(rule)} aria-label="Editar regla"><Pencil className="h-4 w-4" /></Button>{rule.is_active && <Button variant="ghost" size="icon" onClick={() => deactivate.mutate(rule.id)} aria-label="Desactivar regla"><PowerOff className="h-4 w-4" /></Button>}</TableCell>}
@@ -86,9 +89,9 @@ export function CommissionRulesPanel({ canManage }: { canManage: boolean }) {
         <Field label="Vendedor" hint="«Todos» hace que la regla valga para cualquier vendedor."><Select value={draft.salesperson_id || ALL} onValueChange={(v) => set('salesperson_id', v === ALL ? null : v)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value={ALL}>Todos</SelectItem>{catalog.data?.profiles.map((p) => <SelectItem key={p.id} value={p.id}>{commissionPersonName(p)}</SelectItem>)}</SelectContent></Select></Field>
         <Field label="Plan" hint="«Todos» crea una regla de respaldo: se aplica solo cuando el plan de la venta no tiene una regla propia."><Select value={draft.plan_id || ALL} onValueChange={(v) => set('plan_id', v === ALL ? null : v)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value={ALL}>Todos</SelectItem>{catalog.data?.plans.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent></Select></Field>
         <Field label="Tipo de grupo"><Select value={draft.group_type || ALL} onValueChange={(v) => set('group_type', v === ALL ? null : v as CommissionGroupType)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value={ALL}>Todos</SelectItem><SelectItem value="INDIVIDUAL">Individual</SelectItem><SelectItem value="GRUPAL">Grupal</SelectItem></SelectContent></Select></Field>
-        <Field label="Modo"><Select value={draft.calc_mode} onValueChange={(v) => set('calc_mode', v as CommissionCalcMode)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="percent">Porcentaje</SelectItem><SelectItem value="fixed">Monto fijo</SelectItem></SelectContent></Select></Field>
-        <Field label={draft.calc_mode === 'percent' ? 'Porcentaje' : 'Monto fijo'}><Input type="number" min="0" step="0.01" value={draft.calc_mode === 'percent' ? draft.percent ?? '' : draft.fixed_amount ?? ''} onChange={(e) => draft.calc_mode === 'percent' ? set('percent', Number(e.target.value)) : set('fixed_amount', Number(e.target.value))} /></Field>
-        <Field label="Base"><Select value={draft.base} onValueChange={(v) => set('base', v as CommissionBase)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="sale_total_amount">Total de venta</SelectItem><SelectItem value="plan_price">Precio del plan</SelectItem><SelectItem value="per_adherent">Por adherente</SelectItem><SelectItem value="net_of_fee_and_tax">Neto de gasto adm. e IVA (requiere gasto cargado)</SelectItem></SelectContent></Select></Field>
+        <Field label="Modo"><Select value={draft.calc_mode} onValueChange={(v) => set('calc_mode', v as CommissionCalcMode)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="percent">Porcentaje</SelectItem><SelectItem value="fixed">Monto fijo</SelectItem>{(supportsDifference || draft.calc_mode === 'difference') && <SelectItem value="difference">Según la diferencia de cuota</SelectItem>}</SelectContent></Select></Field>
+        {draft.calc_mode === 'difference' ? <p className="self-center text-sm text-muted-foreground">Sólo para cambio de plan. Paga según los tramos de Configuración → «Cambio de plan según la diferencia».</p> : <><Field label={draft.calc_mode === 'percent' ? 'Porcentaje' : 'Monto fijo'}><Input type="number" min="0" step="0.01" value={draft.calc_mode === 'percent' ? draft.percent ?? '' : draft.fixed_amount ?? ''} onChange={(e) => draft.calc_mode === 'percent' ? set('percent', Number(e.target.value)) : set('fixed_amount', Number(e.target.value))} /></Field>
+        <Field label="Base"><Select value={draft.base} onValueChange={(v) => set('base', v as CommissionBase)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="sale_total_amount">Total de venta</SelectItem><SelectItem value="plan_price">Precio del plan</SelectItem><SelectItem value="per_adherent">Por adherente</SelectItem><SelectItem value="net_of_fee_and_tax">Neto de gasto adm. e IVA (requiere gasto cargado)</SelectItem></SelectContent></Select></Field></>}
         <Field label="Prioridad" hint="Desempate manual: el número más alto gana. Dejalo igual en todas salvo que quieras que una regla general pise a una específica."><Input type="number" value={draft.priority ?? 0} onChange={(e) => set('priority', Number(e.target.value))} /></Field>
         <Field label="Válida desde" hint="La regla NO alcanza ventas anteriores a esta fecha. Para liquidar meses pasados, retrocedela hasta antes de la venta más vieja."><Input type="date" value={draft.valid_from || ''} onChange={(e) => set('valid_from', e.target.value)} /></Field>
         <Field label="Válida hasta" hint="Vacío = sin vencimiento."><Input type="date" value={draft.valid_to || ''} onChange={(e) => set('valid_to', e.target.value || null)} /></Field>

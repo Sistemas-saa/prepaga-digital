@@ -68,3 +68,26 @@ Deno.test("etiqueta los tipos de venta y tolera valores desconocidos o nulos", (
   assertEquals(saleTypeLabel(null), "");
   assertEquals(saleTypeLabel(undefined), "");
 });
+
+Deno.test("suma viático, bonificación y descuentos al total a cobrar", () => {
+  const period = {
+    liquidation_number: "LIQ-000002", period_start: "2026-11-01", period_end: "2026-11-30", concept: "COMISION",
+    total_amount: 6376235, currency_code: "PYG", salesperson_name: "Vendedor Test",
+  };
+  const item = {
+    item_number: 1, group_type: "INDIVIDUAL", sale_type: "plan_odontologico", sale_date: "2026-11-01", commission_amount: 6376235,
+    client_display_id: "1", client_sequence: null, client_name: "Cliente", plan_name: "PO", percent: 100, concept: "COMISION",
+  };
+  const branding = { company_name: "SAMAP Test", company_address: null, company_phone: null, header_data_uri: null, footer_data_uri: null };
+  const html = buildCommissionHtml(period, [item], branding, [
+    { concept: "viatico", sign: 1, amount: 500000, notes: null },
+    { concept: "descuento", sign: -1, amount: 15000, notes: "Carnet <1>" },
+  ], { plan_odontologico: "Plan odontológico" });
+  assertStringIncludes(html, "<td>Plan odontológico</td>");
+  assertStringIncludes(html, "Descuento (Carnet &lt;1&gt;)");
+  assertStringIncludes(html, "-15.000");
+  assertStringIncludes(html, "Total a cobrar");
+  assertStringIncludes(html, "PYG 6.861.235");
+  // Sin ajustes queda como antes.
+  assert(!buildCommissionHtml(period, [item], branding).includes("Total a cobrar"));
+});

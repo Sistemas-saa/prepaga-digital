@@ -9,14 +9,14 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
-  commissionTypeCode, useCommissionAdminFees, useCommissionCatalog, useCommissionRules, useCommissionTypes,
+  commissionTypeCode, useCommissionAdminFees, useCommissionCatalog, useCommissionRules, useCommissionSettings, useCommissionTypes,
   useCreateCommissionType, useSaveCommissionAdminFee, useSaveCommissionPlanSetting, useUpdateCommissionType,
 } from '@/hooks/useCommissions';
 import { useCurrencySettings } from '@/hooks/useCurrencySettings';
 import { parseLocalizedAmount } from '@/lib/commissions/parseAmount';
 import { formatDateOnly } from '@/lib/dateOnly';
 import { SALE_TYPE_OPTIONS } from '@/lib/saleTypes';
-import type { CommissionBase, CommissionCalcMode } from '@/types/commissions';
+import type { CommissionBase, CommissionCalcMode, CommissionGroupType } from '@/types/commissions';
 
 const SELECT = 'flex h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
 /** Vigencia por defecto: el mes en curso completo, para alcanzar lo que todavía no se liquidó. */
@@ -47,12 +47,13 @@ function TypesCard() {
   const [open, setOpen] = useState(false);
   if (!supported) return null;
   const hasExtras = types.some((type) => type.counts_for_extras !== undefined);
+  const hasReport = types.some((type) => type.report_as_extra !== undefined);
 
   const ruleSummary = (code: string) => {
     const own = (rules.data || []).filter((rule) => rule.is_active && rule.sale_type === code);
     if (!own.length) return <span className="font-medium text-destructive">Sin regla: bloquea la liquidación</span>;
     return own.map((rule) => <div key={rule.id}>
-      {rule.calc_mode === 'percent' ? `${rule.percent}%` : `${formatCurrency(Number(rule.fixed_amount))} fijo`}
+      {rule.calc_mode === 'difference' ? 'Según la diferencia de cuota' : rule.calc_mode === 'percent' ? `${rule.percent}%` : `${formatCurrency(Number(rule.fixed_amount))} fijo`}
       <span className="text-muted-foreground"> desde {formatDateOnly(rule.valid_from)}</span>
     </div>);
   };
@@ -66,7 +67,7 @@ function TypesCard() {
       <Button onClick={() => setOpen(true)}><Plus className="mr-2 h-4 w-4" />Nuevo tipo</Button>
     </CardHeader>
     <CardContent><div className="overflow-x-auto"><Table>
-      <TableHeader><TableRow><TableHead>Nombre</TableHead><TableHead>Código en el Excel</TableHead><TableHead>Paga</TableHead>{hasExtras && <TableHead>Suma para viático y bonificación</TableHead>}<TableHead>Activo</TableHead></TableRow></TableHeader>
+      <TableHeader><TableRow><TableHead>Nombre</TableHead><TableHead>Código en el Excel</TableHead><TableHead>Paga</TableHead>{hasExtras && <TableHead>Suma para viático y bonificación</TableHead>}{hasReport && <><TableHead>Sección del Excel</TableHead><TableHead>Va en Adicional</TableHead></>}<TableHead>Activo</TableHead></TableRow></TableHeader>
       <TableBody>
         {types.map((type) => <TableRow key={type.id} className={type.is_active ? '' : 'opacity-60'}>
           <TableCell className="font-medium">{type.name}</TableCell>
@@ -76,9 +77,12 @@ function TypesCard() {
           }} /></TableCell>
           <TableCell className="text-sm">{rules.isSuccess ? ruleSummary(type.code) : '…'}</TableCell>
           {hasExtras && <TableCell><Switch aria-label={`${type.name} suma para viático y bonificación`} checked={Boolean(type.counts_for_extras)} disabled={update.isPending} onCheckedChange={(counts_for_extras) => update.mutate({ id: type.id, counts_for_extras })} /></TableCell>}
+          {hasReport && <><TableCell><select aria-label={`Sección de ${type.name}`} className={`${SELECT} w-40`} value={type.group_type ?? ''} disabled={update.isPending} onChange={(e) => update.mutate({ id: type.id, group_type: (e.target.value || null) as CommissionGroupType | null })}>
+            <option value="">Automática</option><option value="INDIVIDUAL">Individuales</option><option value="GRUPAL">Empresariales</option></select></TableCell>
+            <TableCell><Switch aria-label={`${type.name} va en la columna Adicional`} checked={Boolean(type.report_as_extra)} disabled={update.isPending} onCheckedChange={(report_as_extra) => update.mutate({ id: type.id, report_as_extra })} /></TableCell></>}
           <TableCell><Switch aria-label={`${type.name} activo`} checked={type.is_active} disabled={update.isPending} onCheckedChange={(is_active) => update.mutate({ id: type.id, is_active })} /></TableCell>
         </TableRow>)}
-        {!types.length && <TableRow><TableCell colSpan={4} className="py-8 text-center text-muted-foreground">Todavía no hay tipos propios. Los del sistema (venta nueva, reingreso, inclusión y cambio de plan) ya están disponibles.</TableCell></TableRow>}
+        {!types.length && <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">Todavía no hay tipos propios. Los del sistema (venta nueva, reingreso, inclusión y cambio de plan) ya están disponibles.</TableCell></TableRow>}
       </TableBody>
     </Table></div></CardContent>
     {open && <NewTypeDialog onClose={() => setOpen(false)} />}
@@ -138,17 +142,22 @@ function AdminFeesCard() {
   const [saleType, setSaleType] = useState('venta_nueva');
   const [amount, setAmount] = useState('');
   const [validFrom, setValidFrom] = useState(firstOfMonth());
+  const [perPerson, setPerPerson] = useState(false);
+  const settings = useCommissionSettings().data;
+  const supportsPerPerson = Boolean(settings && 'sale_total_excludes_fee' in settings);
 
   const submit = () => {
     const parsed = parseLocalizedAmount(amount);
     if (!(parsed >= 0)) { toast.error('Ingresá un monto válido (0 o mayor).'); return; }
     if (!validFrom) { toast.error('Ingresá desde qué fecha rige.'); return; }
-    save.mutate({ sale_type: saleType, amount: parsed, valid_from: validFrom }, { onSuccess: () => setAmount('') });
+    save.mutate({ sale_type: saleType, amount: parsed, valid_from: validFrom, ...(supportsPerPerson ? { per_person: perPerson } : {}) }, { onSuccess: () => setAmount('') });
   };
 
   return <Card>
     <CardHeader><CardTitle>Gasto administrativo</CardTitle><CardDescription>
-      Se descuenta del total de la venta antes de calcular. Dejalo en 0 si el total cargado en la venta ya viene sin el gasto: si no, se descontaría dos veces.
+      {settings?.sale_total_excludes_fee
+        ? 'El total de la venta ya viene sin el gasto: se suma en el Excel para mostrar el Total y no cambia la comisión.'
+        : 'Se descuenta del total de la venta antes de calcular. Dejalo en 0 si el total cargado en la venta ya viene sin el gasto: si no, se descontaría dos veces.'}
     </CardDescription></CardHeader>
     <CardContent className="space-y-5">
       <div className="grid gap-4 md:grid-cols-[1fr_auto_auto_auto] md:items-end">
@@ -160,10 +169,11 @@ function AdminFeesCard() {
         <div className="space-y-2"><Label htmlFor="fee-from">Para ventas desde</Label><Input id="fee-from" type="date" value={validFrom} onChange={(e) => setValidFrom(e.target.value)} /></div>
         <Button onClick={submit} disabled={save.isPending || !amount.trim()}>Guardar gasto</Button>
       </div>
+      {supportsPerPerson && <div className="flex items-center gap-3"><Switch id="fee-person" checked={perPerson} onCheckedChange={setPerPerson} /><Label htmlFor="fee-person">Cobrar este gasto por cada persona (inclusiones)</Label></div>}
       {fees.isError ? <p className="text-sm text-destructive">No se pudieron cargar los gastos.</p> : <Table>
         <TableHeader><TableRow><TableHead>Tipo de venta</TableHead><TableHead className="text-right">Monto</TableHead><TableHead>Desde</TableHead><TableHead>Hasta</TableHead></TableRow></TableHeader>
         <TableBody>
-          {(fees.data || []).map((row) => <TableRow key={row.id}><TableCell>{labelOf(row.sale_type)}</TableCell><TableCell className="text-right">{formatCurrency(Number(row.amount))}</TableCell><TableCell>{formatDateOnly(row.valid_from)}</TableCell><TableCell>{row.valid_to ? formatDateOnly(row.valid_to) : 'Hasta el próximo cambio'}</TableCell></TableRow>)}
+          {(fees.data || []).map((row) => <TableRow key={row.id}><TableCell>{labelOf(row.sale_type)}</TableCell><TableCell className="text-right">{formatCurrency(Number(row.amount))}{row.per_person && ' por persona'}</TableCell><TableCell>{formatDateOnly(row.valid_from)}</TableCell><TableCell>{row.valid_to ? formatDateOnly(row.valid_to) : 'Hasta el próximo cambio'}</TableCell></TableRow>)}
           {fees.isSuccess && !fees.data.length && <TableRow><TableCell colSpan={4} className="py-6 text-center text-muted-foreground">Sin gastos cargados: las comisiones sobre el neto no se pueden calcular.</TableCell></TableRow>}
         </TableBody>
       </Table>}

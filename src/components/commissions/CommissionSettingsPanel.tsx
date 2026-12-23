@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useSaveCommissionSettings } from '@/hooks/useCommissions';
-import { parseLocalizedAmount } from '@/lib/commissions/parseAmount';
+import { amountText, parseLocalizedAmount } from '@/lib/commissions/parseAmount';
 import type { CommissionAccrualEvent, CommissionSettings } from '@/types/commissions';
 
 /** La base guarda el divisor (1,10); la pantalla muestra el IVA (10 %). */
@@ -23,6 +23,8 @@ export function CommissionSettingsPanel({ settings }: { settings: CommissionSett
   const [maternity, setMaternity] = useState(maternityText(settings));
   const [startDays, setStartDays] = useState(String(settings?.alert_start_days ?? 60));
   const [duplicateMonths, setDuplicateMonths] = useState(String(settings?.alert_duplicate_months ?? 12));
+  const [excludesFee, setExcludesFee] = useState(settings?.sale_total_excludes_fee ?? false);
+  const [step, setStep] = useState(amountText(settings?.allowance_step ?? 1_000_000));
   useEffect(() => {
     setAccrualEvent(settings?.accrual_event ?? 'venta_completada');
     setPrefix(settings?.liquidation_prefix ?? 'LIQ-');
@@ -32,7 +34,11 @@ export function CommissionSettingsPanel({ settings }: { settings: CommissionSett
     setMaternity(maternityText(settings));
     setStartDays(String(settings?.alert_start_days ?? 60));
     setDuplicateMonths(String(settings?.alert_duplicate_months ?? 12));
+    setExcludesFee(settings?.sale_total_excludes_fee ?? false);
+    setStep(amountText(settings?.allowance_step ?? 1_000_000));
   }, [settings]);
+  const supportsPlanilla = Boolean(settings && 'sale_total_excludes_fee' in settings);
+  const stepValue = parseLocalizedAmount(step);
   const supportsAlerts = Boolean(settings && 'alert_start_days' in settings);
   const taxValue = parseLocalizedAmount(tax);
   const maternityValue = maternity.trim() ? parseLocalizedAmount(maternity) : null;
@@ -41,7 +47,8 @@ export function CommissionSettingsPanel({ settings }: { settings: CommissionSett
     : maternityValue !== null && !(maternityValue >= 0) ? 'El adicional por maternidad no es un monto válido.'
       : supportsAlerts && !inRange(startDays, 1, 3650) ? 'Los días del aviso de fecha deben ser un número entre 1 y 3650.'
         : supportsAlerts && !inRange(duplicateMonths, 0, 120) ? 'Los meses del aviso de duplicadas deben ser un número entre 0 y 120.'
-          : null;
+          : supportsPlanilla && !(stepValue > 0) ? 'El tramo del viático debe ser mayor a 0.'
+            : null;
   // Si la base todavía no tiene la columna (migración 20261221000001 sin
   // aplicar), select('*') no la trae: no se ofrece el modo ni se manda el campo.
   const supportsPaymentMode = Boolean(settings && 'contract_start_from' in settings);
@@ -83,6 +90,8 @@ export function CommissionSettingsPanel({ settings }: { settings: CommissionSett
           <p className="text-sm text-muted-foreground">Se descuenta en las comisiones sobre el neto. Con 10 %, la cuota se divide por 1,1.</p></div>
         <div className="space-y-2"><Label htmlFor="commission-maternity">Adicional por maternidad</Label><Input id="commission-maternity" inputMode="decimal" placeholder="Sin adicional" value={maternity} onChange={(event) => setMaternity(event.target.value)} />
           <p className="text-sm text-muted-foreground">Monto que propone el botón «Sugerir adicionales por maternidad» del borrador.</p></div>
+        {supportsPlanilla && <div className="space-y-2"><Label htmlFor="commission-step">Viático: por cada</Label><Input id="commission-step" inputMode="decimal" value={step} onChange={(event) => setStep(event.target.value)} />
+          <p className="text-sm text-muted-foreground">Se paga por cada tramo completo de comisiones. El monto se carga por vendedor en Reglas.</p></div>}
         {supportsAlerts && <>
           <div className="space-y-2"><Label htmlFor="commission-alert-days">Avisar fecha de inicio dudosa (días)</Label><Input id="commission-alert-days" inputMode="numeric" value={startDays} onChange={(event) => setStartDays(event.target.value)} />
             <p className="text-sm text-muted-foreground">Avisa si el contrato inicia a más de esta cantidad de días de la venta.</p></div>
@@ -90,6 +99,7 @@ export function CommissionSettingsPanel({ settings }: { settings: CommissionSett
             <p className="text-sm text-muted-foreground">Busca otra venta con el mismo documento en ese plazo. 0 = no avisar.</p></div>
         </>}
       </div>
+      {supportsPlanilla && <div className="flex items-center justify-between gap-4 rounded-lg border p-4"><div><Label htmlFor="commission-excludes">El total de la venta ya viene sin el gasto administrativo</Label><p className="text-sm text-muted-foreground">Activado: el gasto no se descuenta de nuevo; el Excel lo muestra sumado en Total, como la planilla. Si está desactivado, el gasto cargado se descuenta de la comisión.</p></div><Switch id="commission-excludes" checked={excludesFee} onCheckedChange={setExcludesFee} /></div>}
       <div className="flex items-center justify-between rounded-lg border p-4"><div><Label htmlFor="commission-enabled">Habilitar comisiones</Label><p className="text-sm text-muted-foreground">El cálculo y pago se bloquean si está desactivado.</p></div><Switch id="commission-enabled" checked={enabled} onCheckedChange={setEnabled} /></div>
       {invalid && <p className="text-sm text-destructive">{invalid}</p>}
       <Button
@@ -101,6 +111,7 @@ export function CommissionSettingsPanel({ settings }: { settings: CommissionSett
           tax_divisor: Math.round((1 + taxValue / 100) * 10000) / 10000,
           maternity_extra_amount: maternityValue,
           ...(supportsAlerts ? { alert_start_days: Number(startDays), alert_duplicate_months: Number(duplicateMonths) } : {}),
+          ...(supportsPlanilla ? { sale_total_excludes_fee: excludesFee, allowance_step: stepValue } : {}),
         })}
         disabled={save.isPending || missingStartFrom || Boolean(invalid)}
       ><Save className="mr-2 h-4 w-4" /> Guardar configuración</Button>

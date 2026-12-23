@@ -14,6 +14,7 @@ import {
   useCommissionPayable,
   useCommissionPeriodExtras,
   useCommissionSalespersonParams,
+  useCommissionSettings,
   useDeleteCommissionAdjustment,
   useSuggestMaternityAdjustments,
 } from '@/hooks/useCommissions';
@@ -50,6 +51,7 @@ export function CommissionAdjustmentsCard({ periodId, salespersonId, currencyCod
   const remove = useDeleteCommissionAdjustment();
   const suggest = useSuggestMaternityAdjustments();
   const params = useCommissionSalespersonParams();
+  const presets = useCommissionSettings().data?.adjustment_presets ?? [];
   const extras = useCommissionPeriodExtras(periodId, editable);
   const applyExtras = useApplyCommissionExtras();
 
@@ -157,6 +159,10 @@ export function CommissionAdjustmentsCard({ periodId, salespersonId, currencyCod
         <Button variant="outline" size="sm" disabled={suggest.isPending} onClick={() => suggest.mutate(periodId)}>
           <Baby className="mr-2 h-4 w-4" />Sugerir adicionales por maternidad
         </Button>
+        {presets.map((preset, index) => <Button key={`${preset.label}-${index}`} variant="outline" size="sm" disabled={add.isPending}
+          onClick={() => add.mutate({ periodId, concept: preset.concept, calcMode: 'amount', amount: preset.amount, notes: notes.trim() ? `${preset.label}: ${notes.trim()}` : preset.label }, { onSuccess: () => setNotes('') })}>
+          <Plus className="mr-2 h-4 w-4" />{CONCEPT_LABEL[preset.concept]} {preset.label} ({money(preset.amount)})
+        </Button>)}
       </div>}
 
       <div className="overflow-x-auto"><Table>

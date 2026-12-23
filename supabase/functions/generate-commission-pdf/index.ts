@@ -2,7 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.112.0";
 import { checkRateLimitPersistent, rateLimitResponse } from "../_shared/rate-limiter.ts";
 import {
   buildCommissionHtml,
-  type CommissionBrandingPdf,
+  type CommissionAdjustmentPdf, type CommissionBrandingPdf,
   type CommissionItemPdf,
   type CommissionPeriodPdf,
 } from "./commission-html.ts";
@@ -152,15 +152,23 @@ Deno.serve(async (req) => {
       return json(403, { error: "Salesperson access denied" });
     }
 
-    const [{ data: items, error: itemsError }, { data: company }, { data: settings }] = await Promise.all([
+    const [
+      { data: items, error: itemsError }, { data: company }, { data: settings },
+      { data: adjustments, error: adjustmentsError }, { data: customTypes, error: typesError },
+    ] = await Promise.all([
       admin.from("commission_items")
         .select("item_number, group_type, sale_type, sale_date, commission_amount, client_display_id, client_sequence, client_name, plan_name, percent, concept")
         .eq("period_id", periodId)
         .order("item_number", { ascending: true }),
       admin.from("companies").select("name, address, phone").eq("id", period.company_id).single(),
       admin.from("company_settings").select("pdf_header_image_url, pdf_footer_image_url").eq("company_id", period.company_id).maybeSingle(),
+      admin.from("commission_period_adjustments").select("concept, sign, amount, notes").eq("period_id", periodId).order("created_at"),
+      admin.from("commission_types").select("code, name").eq("company_id", period.company_id),
     ]);
     if (itemsError) return json(500, { error: "Could not load commission items" });
+    // Un PDF sin el viático o el descuento diría un importe que no es el que se cobra.
+    if (adjustmentsError) return json(500, { error: "Could not load commission adjustments" });
+    if (typesError) console.error("generate-commission-pdf: commission_types", typesError.code);
     if (!items?.length) return json(409, { error: "The period has no commission items" });
 
     const [headerDataUri, footerDataUri] = await Promise.all([
@@ -178,6 +186,8 @@ Deno.serve(async (req) => {
       period as CommissionPeriodPdf,
       items as CommissionItemPdf[],
       branding,
+      (adjustments ?? []) as CommissionAdjustmentPdf[],
+      Object.fromEntries((customTypes ?? []).map((t: { code: string; name: string }) => [t.code, t.name])),
     );
 
     const renderUrl = Deno.env.get("RENDER_URL") ?? "";

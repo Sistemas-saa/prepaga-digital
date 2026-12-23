@@ -827,6 +827,7 @@ export type Database = {
           created_by: string | null
           id: string
           is_active: boolean
+          per_person: boolean
           sale_type: string
           updated_at: string
           valid_from: string
@@ -839,6 +840,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           is_active?: boolean
+          per_person?: boolean
           sale_type: string
           updated_at?: string
           valid_from: string
@@ -851,6 +853,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           is_active?: boolean
+          per_person?: boolean
           sale_type?: string
           updated_at?: string
           valid_from?: string
@@ -860,7 +863,49 @@ export type Database = {
           {
             foreignKeyName: "commission_admin_fees_company_id_fkey"
             columns: ["company_id"]
-            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      commission_agreements: {
+        Row: {
+          admin_fee: number
+          code: string
+          company_id: string
+          created_at: string
+          id: string
+          is_active: boolean
+          name: string
+          percent: number
+          updated_at: string
+        }
+        Insert: {
+          admin_fee?: number
+          code: string
+          company_id: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          name: string
+          percent: number
+          updated_at?: string
+        }
+        Update: {
+          admin_fee?: number
+          code?: string
+          company_id?: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          name?: string
+          percent?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commission_agreements_company_id_fkey"
+            columns: ["company_id"]
             referencedRelation: "companies"
             referencedColumns: ["id"]
           },
@@ -918,13 +963,14 @@ export type Database = {
           id: string
           is_settled: boolean
           item_number: number
+          manual_entry_id: string | null
           percent: number | null
           period_id: string
           plan_name: string
           rule_id: string | null
           rule_snapshot: Json
           sale_date: string
-          sale_id: string
+          sale_id: string | null
           sale_type: string | null
           salesperson_id: string
         }
@@ -941,13 +987,14 @@ export type Database = {
           id?: string
           is_settled?: boolean
           item_number: number
+          manual_entry_id?: string | null
           percent?: number | null
           period_id: string
           plan_name: string
           rule_id?: string | null
           rule_snapshot: Json
           sale_date: string
-          sale_id: string
+          sale_id?: string | null
           sale_type?: string | null
           salesperson_id: string
         }
@@ -964,13 +1011,14 @@ export type Database = {
           id?: string
           is_settled?: boolean
           item_number?: number
+          manual_entry_id?: string | null
           percent?: number | null
           period_id?: string
           plan_name?: string
           rule_id?: string | null
           rule_snapshot?: Json
           sale_date?: string
-          sale_id?: string
+          sale_id?: string | null
           sale_type?: string | null
           salesperson_id?: string
         }
@@ -978,57 +1026,173 @@ export type Database = {
           {
             foreignKeyName: "commission_items_company_id_fkey"
             columns: ["company_id"]
-            isOneToOne: false
             referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commission_items_manual_entry_id_fkey"
+            columns: ["manual_entry_id"]
+            referencedRelation: "commission_manual_entries"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "commission_items_period_id_fkey"
             columns: ["period_id"]
-            isOneToOne: false
             referencedRelation: "commission_period_payable"
             referencedColumns: ["period_id"]
           },
           {
             foreignKeyName: "commission_items_period_id_fkey"
             columns: ["period_id"]
-            isOneToOne: false
             referencedRelation: "commission_periods"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "commission_items_rule_id_fkey"
             columns: ["rule_id"]
-            isOneToOne: false
             referencedRelation: "commission_rules"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "commission_items_sale_id_fkey"
             columns: ["sale_id"]
-            isOneToOne: false
             referencedRelation: "auditor_sales_view"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "commission_items_sale_id_fkey"
             columns: ["sale_id"]
-            isOneToOne: false
             referencedRelation: "sales"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "commission_items_sale_id_fkey"
             columns: ["sale_id"]
-            isOneToOne: false
             referencedRelation: "sales_completed_view"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "commission_items_salesperson_id_fkey"
             columns: ["salesperson_id"]
-            isOneToOne: false
             referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      commission_manual_entries: {
+        Row: {
+          admin_fee: number | null
+          agreement_id: string | null
+          client_code: string | null
+          client_name: string
+          company_id: string
+          created_at: string
+          entry_date: string
+          fixed_amount: number | null
+          gross_amount: number
+          group_type: string | null
+          id: string
+          is_active: boolean
+          lives: number
+          notes: string | null
+          payment_method: string | null
+          percent: number | null
+          plan_name: string | null
+          previous_amount: number | null
+          report_code: string | null
+          salesperson_id: string
+          set_at: string
+          set_by: string | null
+          source_sale_id: string | null
+          type_code: string
+        }
+        Insert: {
+          admin_fee?: number | null
+          agreement_id?: string | null
+          client_code?: string | null
+          client_name: string
+          company_id: string
+          created_at?: string
+          entry_date: string
+          fixed_amount?: number | null
+          gross_amount?: number
+          group_type?: string | null
+          id?: string
+          is_active?: boolean
+          lives?: number
+          notes?: string | null
+          payment_method?: string | null
+          percent?: number | null
+          plan_name?: string | null
+          previous_amount?: number | null
+          report_code?: string | null
+          salesperson_id: string
+          set_at?: string
+          set_by?: string | null
+          source_sale_id?: string | null
+          type_code: string
+        }
+        Update: {
+          admin_fee?: number | null
+          agreement_id?: string | null
+          client_code?: string | null
+          client_name?: string
+          company_id?: string
+          created_at?: string
+          entry_date?: string
+          fixed_amount?: number | null
+          gross_amount?: number
+          group_type?: string | null
+          id?: string
+          is_active?: boolean
+          lives?: number
+          notes?: string | null
+          payment_method?: string | null
+          percent?: number | null
+          plan_name?: string | null
+          previous_amount?: number | null
+          report_code?: string | null
+          salesperson_id?: string
+          set_at?: string
+          set_by?: string | null
+          source_sale_id?: string | null
+          type_code?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commission_manual_entries_agreement_id_fkey"
+            columns: ["agreement_id"]
+            referencedRelation: "commission_agreements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commission_manual_entries_company_id_fkey"
+            columns: ["company_id"]
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commission_manual_entries_salesperson_id_fkey"
+            columns: ["salesperson_id"]
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commission_manual_entries_source_sale_id_fkey"
+            columns: ["source_sale_id"]
+            referencedRelation: "auditor_sales_view"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commission_manual_entries_source_sale_id_fkey"
+            columns: ["source_sale_id"]
+            referencedRelation: "sales"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commission_manual_entries_source_sale_id_fkey"
+            columns: ["source_sale_id"]
+            referencedRelation: "sales_completed_view"
             referencedColumns: ["id"]
           },
         ]
@@ -1203,6 +1367,37 @@ export type Database = {
           },
         ]
       }
+      commission_plan_change_tiers: {
+        Row: {
+          amount: number | null
+          company_id: string
+          created_at: string
+          id: string
+          min_difference: number
+        }
+        Insert: {
+          amount?: number | null
+          company_id: string
+          created_at?: string
+          id?: string
+          min_difference: number
+        }
+        Update: {
+          amount?: number | null
+          company_id?: string
+          created_at?: string
+          id?: string
+          min_difference?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commission_plan_change_tiers_company_id_fkey"
+            columns: ["company_id"]
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       commission_plan_settings: {
         Row: {
           company_id: string
@@ -1332,6 +1527,85 @@ export type Database = {
             columns: ["salesperson_id"]
             isOneToOne: false
             referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      commission_sale_details: {
+        Row: {
+          admin_fee: number | null
+          agreement_id: string | null
+          client_code: string | null
+          company_id: string
+          fixed_amount: number | null
+          notes: string | null
+          payment_method: string | null
+          percent: number | null
+          previous_amount: number | null
+          sale_id: string
+          set_at: string
+          set_by: string | null
+          total_amount: number | null
+        }
+        Insert: {
+          admin_fee?: number | null
+          agreement_id?: string | null
+          client_code?: string | null
+          company_id: string
+          fixed_amount?: number | null
+          notes?: string | null
+          payment_method?: string | null
+          percent?: number | null
+          previous_amount?: number | null
+          sale_id: string
+          set_at?: string
+          set_by?: string | null
+          total_amount?: number | null
+        }
+        Update: {
+          admin_fee?: number | null
+          agreement_id?: string | null
+          client_code?: string | null
+          company_id?: string
+          fixed_amount?: number | null
+          notes?: string | null
+          payment_method?: string | null
+          percent?: number | null
+          previous_amount?: number | null
+          sale_id?: string
+          set_at?: string
+          set_by?: string | null
+          total_amount?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "commission_sale_details_agreement_id_fkey"
+            columns: ["agreement_id"]
+            referencedRelation: "commission_agreements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commission_sale_details_company_id_fkey"
+            columns: ["company_id"]
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commission_sale_details_sale_id_fkey"
+            columns: ["sale_id"]
+            referencedRelation: "auditor_sales_view"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commission_sale_details_sale_id_fkey"
+            columns: ["sale_id"]
+            referencedRelation: "sales"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "commission_sale_details_sale_id_fkey"
+            columns: ["sale_id"]
+            referencedRelation: "sales_completed_view"
             referencedColumns: ["id"]
           },
         ]
@@ -1515,8 +1789,10 @@ export type Database = {
       commission_settings: {
         Row: {
           accrual_event: string
+          adjustment_presets: Json
           alert_duplicate_months: number
           alert_start_days: number
+          allowance_step: number
           company_id: string
           contract_start_from: string | null
           created_at: string
@@ -1524,13 +1800,18 @@ export type Database = {
           liquidation_prefix: string
           maternity_extra_amount: number | null
           next_liquidation_number: number
+          payment_methods: string[]
+          report_options: Json
+          sale_total_excludes_fee: boolean
           tax_divisor: number
           updated_at: string
         }
         Insert: {
           accrual_event?: string
+          adjustment_presets?: Json
           alert_duplicate_months?: number
           alert_start_days?: number
+          allowance_step?: number
           company_id: string
           contract_start_from?: string | null
           created_at?: string
@@ -1538,13 +1819,18 @@ export type Database = {
           liquidation_prefix?: string
           maternity_extra_amount?: number | null
           next_liquidation_number?: number
+          payment_methods?: string[]
+          report_options?: Json
+          sale_total_excludes_fee?: boolean
           tax_divisor?: number
           updated_at?: string
         }
         Update: {
           accrual_event?: string
+          adjustment_presets?: Json
           alert_duplicate_months?: number
           alert_start_days?: number
+          allowance_step?: number
           company_id?: string
           contract_start_from?: string | null
           created_at?: string
@@ -1552,6 +1838,9 @@ export type Database = {
           liquidation_prefix?: string
           maternity_extra_amount?: number | null
           next_liquidation_number?: number
+          payment_methods?: string[]
+          report_options?: Json
+          sale_total_excludes_fee?: boolean
           tax_divisor?: number
           updated_at?: string
         }
@@ -1559,7 +1848,6 @@ export type Database = {
           {
             foreignKeyName: "commission_settings_company_id_fkey"
             columns: ["company_id"]
-            isOneToOne: true
             referencedRelation: "companies"
             referencedColumns: ["id"]
           },
@@ -1571,9 +1859,11 @@ export type Database = {
           company_id: string
           counts_for_extras: boolean
           created_at: string
+          group_type: string | null
           id: string
           is_active: boolean
           name: string
+          report_as_extra: boolean
           report_code: string | null
           updated_at: string
         }
@@ -1582,9 +1872,11 @@ export type Database = {
           company_id: string
           counts_for_extras?: boolean
           created_at?: string
+          group_type?: string | null
           id?: string
           is_active?: boolean
           name: string
+          report_as_extra?: boolean
           report_code?: string | null
           updated_at?: string
         }
@@ -1593,9 +1885,11 @@ export type Database = {
           company_id?: string
           counts_for_extras?: boolean
           created_at?: string
+          group_type?: string | null
           id?: string
           is_active?: boolean
           name?: string
+          report_as_extra?: boolean
           report_code?: string | null
           updated_at?: string
         }
@@ -1603,7 +1897,6 @@ export type Database = {
           {
             foreignKeyName: "commission_types_company_id_fkey"
             columns: ["company_id"]
-            isOneToOne: false
             referencedRelation: "companies"
             referencedColumns: ["id"]
           },
@@ -6457,6 +6750,38 @@ export type Database = {
         Args: { p_company_id: string; p_write?: boolean }
         Returns: undefined
       }
+      commission_calculate_line: {
+        Args: { p_entry_id?: string; p_sale_id: string }
+        Returns: {
+          admin_fee: number
+          agreement_code: string
+          base_amount: number
+          base_type: string
+          calc_mode: string
+          client_code: string
+          client_display_id: string
+          client_name: string
+          commission_amount: number
+          difference: number
+          error_code: string
+          gross_amount: number
+          group_type: string
+          lives: number
+          manual_entry_id: string
+          notes: string
+          payment_method: string
+          percent: number
+          plan_name: string
+          report_code: string
+          rule_id: string
+          sale_date: string
+          sale_id: string
+          sale_type: string
+          source: string
+          start_date: string
+          tax_divisor: number
+        }[]
+      }
       commission_calculate_sale: {
         Args: { p_sale_id: string }
         Returns: {
@@ -6526,27 +6851,37 @@ export type Database = {
         Args: { p_period_ids: string[] }
         Returns: {
           admin_fee: number
+          agreement_code: string
           base_amount: number
           base_type: string
           calc_mode: string
+          client_code: string
           client_display_id: string
           client_name: string
           commission_amount: number
           contract_number: string
+          counts_for_extras: boolean
+          difference: number
           gross_amount: number
           group_type: string
+          is_manual: boolean
           item_id: string
           item_number: number
           lives: number
+          notes: string
+          payment_method: string
           percent: number
           period_id: string
           plan_name: string
+          report_as_extra: boolean
           report_code: string
           sale_date: string
           sale_id: string
           sale_total_amount: number
           sale_type: string
+          start_date: string
           tax_divisor: number
+          type_code: string
         }[]
       }
       commission_generate_period: {
@@ -6633,6 +6968,24 @@ export type Database = {
           sale_type: string
           settled_outside: boolean
           total_amount: number
+        }[]
+      }
+      commission_pending_entries: {
+        Args: {
+          p_company_id: string
+          p_from: string
+          p_salesperson_id: string
+          p_to: string
+        }
+        Returns: {
+          admin_fee: number
+          calc_mode: string
+          commission_amount: number
+          entry_id: string
+          error_code: string
+          group_type: string
+          percent: number
+          source: string
         }[]
       }
       commission_period_extras: {

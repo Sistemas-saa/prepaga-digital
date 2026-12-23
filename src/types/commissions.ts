@@ -1,5 +1,6 @@
 export type CommissionGroupType = 'INDIVIDUAL' | 'GRUPAL';
-export type CommissionCalcMode = 'percent' | 'fixed';
+/** `difference` = según la diferencia de cuota (cambio de plan), por `commission_plan_change_tiers`. */
+export type CommissionCalcMode = 'percent' | 'fixed' | 'difference';
 export type CommissionBase = 'plan_price' | 'sale_total_amount' | 'per_adherent' | 'net_of_fee_and_tax';
 export type CommissionPeriodStatus = 'borrador' | 'cerrada' | 'pagada' | 'anulada';
 
@@ -25,8 +26,98 @@ export interface CommissionSettings {
   /** Avisos (migración 20261222000001): ausentes si la base no la tiene. */
   alert_start_days?: number;
   alert_duplicate_months?: number;
+  /** Planilla (migración 20261223000001): ausentes si la base no la tiene. */
+  sale_total_excludes_fee?: boolean;
+  allowance_step?: number;
+  payment_methods?: string[];
+  adjustment_presets?: CommissionAdjustmentPreset[];
+  report_options?: CommissionReportOptions;
   created_at?: string;
   updated_at?: string;
+}
+
+/** Ajuste frecuente: un clic lo carga en el borrador (p. ej. descuento por carnet). */
+export interface CommissionAdjustmentPreset {
+  concept: 'recupero' | 'adicional' | 'descuento';
+  label: string;
+  amount: number;
+}
+
+/** Cómo sale el Excel. Todo opcional: sin definir rige el diseño de la planilla original. */
+export interface CommissionReportOptions {
+  title?: string;
+  /** Columna Fec: inicio del contrato (por defecto) o fecha de la venta. */
+  date_source?: 'inicio' | 'venta';
+  /** Columna ID cuando nadie cargó el ID del cliente. */
+  id_source?: 'documento' | 'contrato' | 'vacio';
+  id_header?: string;
+  hide_summary?: boolean;
+}
+
+/** Empresa de convenio: su % y su gasto rigen para venta nueva, reingreso e inclusión. */
+export interface CommissionAgreement {
+  id: string;
+  code: string;
+  name: string;
+  percent: number;
+  admin_fee: number;
+  is_active: boolean;
+}
+
+/** Cambio de plan: rige el tramo más alto alcanzado. `amount` null = paga la diferencia. */
+export interface CommissionPlanChangeTier {
+  id: string;
+  min_difference: number;
+  amount: number | null;
+}
+
+/** Datos de liquidación comunes a una venta y a una línea cargada. */
+export interface CommissionLineDetails {
+  payment_method: string | null;
+  agreement_id: string | null;
+  client_code: string | null;
+  admin_fee: number | null;
+  /** Cuota anterior (cambio de plan). NULL = la del trámite, si la hay. */
+  previous_amount: number | null;
+  percent: number | null;
+  fixed_amount: number | null;
+  notes: string | null;
+}
+
+/** Lo que se completa al liquidar una venta. No modifica la venta. */
+export interface CommissionSaleDetails extends CommissionLineDetails {
+  /** Total a liquidar, si no es el de la venta (p. ej. una venta que se paga en dos líneas). */
+  total_amount: number | null;
+}
+
+/** Línea de la planilla que no es una venta del sistema. */
+export interface CommissionManualEntry extends CommissionLineDetails {
+  id: string;
+  salesperson_id: string;
+  source_sale_id: string | null;
+  entry_date: string;
+  client_name: string;
+  plan_name: string | null;
+  type_code: string;
+  report_code: string | null;
+  group_type: CommissionGroupType | null;
+  lives: number;
+  /** Total como en la planilla: CON el gasto administrativo. */
+  gross_amount: number;
+}
+
+export type CommissionManualEntryInput = Omit<CommissionManualEntry, 'id'> & { id?: string };
+
+/** Línea cargada + su cálculo (`commission_pending_entries`). */
+export interface CommissionPendingEntry extends CommissionManualEntry {
+  calc: {
+    percent: number | null;
+    calc_mode: CommissionCalcMode | null;
+    commission_amount: number | null;
+    error_code: string | null;
+    admin_fee: number | null;
+    group_type: CommissionGroupType | null;
+  };
 }
 
 export interface CommissionPlanSetting {
@@ -90,7 +181,9 @@ export interface CommissionItem {
   period_id: string;
   company_id: string;
   salesperson_id: string;
-  sale_id: string;
+  /** NULL = línea cargada a mano (`manual_entry_id`). */
+  sale_id: string | null;
+  manual_entry_id?: string | null;
   item_number: number;
   group_type: CommissionGroupType | null;
   sale_date: string;
@@ -110,7 +203,8 @@ export interface CommissionItem {
 }
 
 export interface CommissionPreviewItem {
-  sale_id: string;
+  /** NULL = línea cargada a mano. */
+  sale_id: string | null;
   sale_date: string;
   client_display_id: string | null;
   client_sequence: number | null;
@@ -236,7 +330,7 @@ export interface CommissionPayable {
 export interface CommissionExportRow {
   period_id: string;
   item_id: string;
-  sale_id: string;
+  sale_id: string | null;
   item_number: number;
   group_type: CommissionGroupType | null;
   sale_date: string;
@@ -256,6 +350,17 @@ export interface CommissionExportRow {
   admin_fee: number | null;
   tax_divisor: number | null;
   sale_total_amount: number | null;
+  /** Desde la migración 20261223000001; ausentes contra una base sin ella. */
+  start_date?: string | null;
+  payment_method?: string | null;
+  agreement_code?: string | null;
+  client_code?: string | null;
+  type_code?: string | null;
+  notes?: string | null;
+  difference?: number | null;
+  is_manual?: boolean;
+  counts_for_extras?: boolean;
+  report_as_extra?: boolean;
 }
 
 /** Tipo de comisión propio de la empresa (convenio, PO...), además de los 4 `sale_type`. */
@@ -268,6 +373,10 @@ export interface CommissionType {
   is_active: boolean;
   /** Suma a la base del viático y la bonificación. `undefined` = la base no tiene la columna. */
   counts_for_extras?: boolean;
+  /** Fuerza la sección del Excel. NULL = según el cliente, el convenio o el plan. */
+  group_type?: CommissionGroupType | null;
+  /** El Excel muestra el importe en la columna Adicional (Plan Materno). */
+  report_as_extra?: boolean;
 }
 
 export interface CommissionTypeInput {
@@ -288,6 +397,8 @@ export interface CommissionAdminFee {
   valid_from: string;
   valid_to: string | null;
   is_active: boolean;
+  /** Se multiplica por las vidas. */
+  per_person?: boolean;
 }
 
 /** % del vendedor para ventas desde `valid_from`. Sin filas rige `default_percent`. */

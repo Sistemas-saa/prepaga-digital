@@ -134,7 +134,7 @@ export const recommendedTemplateType = (
  */
 const REPORT_MOVEMENT_CODES: Record<SaleType, string> = {
   venta_nueva: 'V',
-  reingreso: 'RI',
+  reingreso: 'REI',
   alta_adherente: 'INC',
   cambio_plan: 'CP',
 };
